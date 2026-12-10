@@ -34,12 +34,6 @@ export default function App() {
     return () => data.subscription.unsubscribe();
   }, []);
   useEffect(() => setNote(null), [hash]);
-  const [canCreate, setCanCreate] = useState(false);
-  useEffect(() => {
-    const id = session?.user.id;
-    if (!id) { setCanCreate(false); return; }
-    supabase.from("allowed_creators").select("user_id").eq("user_id", id).maybeSingle().then(({ data }) => setCanCreate(!!data));
-  }, [session]);
   const userId = session?.user.id;
   const slug = hash.startsWith("#/t/") ? hash.slice(4) : null;
   return (
@@ -54,7 +48,7 @@ export default function App() {
       <nav className="nav">
         {([["#/", "Home"], ["#/tournaments", "Tournaments"], ["#/modes", "Modes"], ["#/about", "About"]] as const).map(([h, l]) =>
           <a key={h} href={h} className={(hash || "#/") === h ? "on" : ""}>{l}</a>)}
-        {canCreate && <a href="#/new" className={hash === "#/new" ? "on" : ""}>+ Create</a>}
+        <a href="#/new" className={hash === "#/new" ? "on" : ""}>+ Create</a>
       </nav>
       <main>
         {note && <div className={`note ${note.kind}`}><span>{note.text}</span><button className="ghost" onClick={() => setNote(null)}>×</button></div>}
@@ -73,17 +67,16 @@ export default function App() {
 function Home({ userId }: { userId?: string }) {
   const [pub, setPub] = useState<L[]>([]);
   const [mine, setMine] = useState<L[]>([]);
-  const [canCreate, setCanCreate] = useState(false);
+  const canCreate = !!userId;
   const cols = "id,name,slug,status";
   useEffect(() => {
     supabase.from("tournaments").select(cols).eq("visibility", "public").order("created_at", { ascending: false }).then(({ data }) => setPub(data ?? []));
-    if (!userId) { setMine([]); setCanCreate(false); return; }
+    if (!userId) { setMine([]); return; }
     supabase.from("tournaments").select(cols).eq("owner_id", userId).order("created_at", { ascending: false }).then(({ data }) => setMine(data ?? []));
-    supabase.from("allowed_creators").select("user_id").eq("user_id", userId).maybeSingle().then(({ data }) => setCanCreate(!!data));
   }, [userId]);
   const row = (t: L) => <a key={t.id} className="card" href={`#/t/${t.slug}`}><b>{t.name}</b><span className={`badge ${t.status}`}>{t.status}</span></a>;
   return (<>
-    <section className="hero"><h1>Run your tournament.</h1><p>Live brackets for esports and sports, shareable with one link.</p>{canCreate && <a href="#/new"><button>+ New tournament</button></a>}</section>
+    <section className="hero"><h1>Run your tournament.</h1><p>Live brackets for esports and sports, shareable with one link.</p>{canCreate ? <a href="#/new"><button>+ New tournament</button></a> : <button onClick={() => oauth("google")}>Sign in to create a tournament</button>}</section>
     {mine.length > 0 && <><h2>My tournaments</h2><div className="grid">{mine.map(row)}</div></>}
     <h2>Public tournaments</h2>
     {pub.length === 0 && <p className="dim">No public tournaments yet.</p>}
@@ -109,7 +102,8 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
     setF((x) => ({ ...x, game_id: id, best_of: g?.default_best_of ?? 3, finals_best_of: (g?.default_best_of ?? 3) + (g?.scoring_type === "sets" ? 2 : 0) }));
   };
   useEffect(() => { supabase.from("games").select("id,name,icon,scoring_type,default_best_of").order("id").then(({ data }) => { const d = (data ?? []) as G[]; setGames(d); if (d[0]) pick(d[0].id, d); }); }, []);
-  if (!userId) return <p>Sign in to create a tournament.</p>;
+  if (!userId) return (<><h2>New tournament</h2><p>Sign in to create a tournament.</p>
+    <div className="bar"><button onClick={() => oauth("google")}>Sign in with Google</button><button className="ghost" onClick={() => oauth("discord")}>Discord</button></div></>);
   const submit = async () => {
     const name = f.name.trim();
     if (!name) return notify("Give the tournament a name.", "err");
@@ -117,7 +111,7 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
     const { error } = await supabase.from("tournaments").insert({
       owner_id: userId, name, slug, game_id: f.game_id || null, format: f.format, scoring_type: game?.scoring_type ?? "sets",
       best_of: sets ? f.best_of : 1, finals_best_of: sets ? f.finals_best_of : 1, third_place: f.third_place, grand_final_reset: f.grand_final_reset });
-    if (error) return notify(error.message.includes("row-level security") ? "Your account is not on the organizer list yet." : error.message, "err");
+    if (error) return notify(error.message, "err");
     location.hash = `#/t/${slug}`;
   };
   const set = (k: string, v: string | boolean | number) => setF((x) => ({ ...x, [k]: v }));
