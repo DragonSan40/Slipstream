@@ -29,7 +29,10 @@ export default function App() {
         <a href="#/" style={{ textDecoration: "none", fontWeight: 700, fontSize: 18 }}>Slipstream</a>
         {session
           ? <button className="ghost" onClick={() => supabase.auth.signOut()}>Sign out</button>
-          : <button onClick={() => supabase.auth.signInWithOAuth({ provider: "discord", options: { redirectTo: location.origin + location.pathname } })}>Sign in with Discord</button>}
+          : <span>
+              <button onClick={() => supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname } })}>Sign in with Google</button>{" "}
+              <button className="ghost" onClick={() => supabase.auth.signInWithOAuth({ provider: "discord", options: { redirectTo: location.origin + location.pathname } })}>Discord</button>
+          </span>}
       </header>
       <main>{slug ? <Tournament slug={slug} userId={session?.user.id} /> : <Home />}</main>
       <footer>Powered by PaceCorp</footer>
