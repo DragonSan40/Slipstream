@@ -30,6 +30,12 @@ export default function App() {
     return () => data.subscription.unsubscribe();
   }, []);
   useEffect(() => setNote(null), [hash]);
+  const [canCreate, setCanCreate] = useState(false);
+  useEffect(() => {
+    const id = session?.user.id;
+    if (!id) { setCanCreate(false); return; }
+    supabase.from("allowed_creators").select("user_id").eq("user_id", id).maybeSingle().then(({ data }) => setCanCreate(!!data));
+  }, [session]);
   const userId = session?.user.id;
   const slug = hash.startsWith("#/t/") ? hash.slice(4) : null;
   return (
@@ -41,10 +47,18 @@ export default function App() {
           ? <button className="ghost" onClick={() => supabase.auth.signOut()}>Sign out</button>
           : <><button onClick={() => oauth("google")}>Sign in with Google</button><button className="ghost" onClick={() => oauth("discord")}>Discord</button></>}</span>
       </header>
+      <nav className="nav">
+        {([["#/", "Home"], ["#/tournaments", "Tournaments"], ["#/modes", "Modes"], ["#/about", "About"]] as const).map(([h, l]) =>
+          <a key={h} href={h} className={(hash || "#/") === h ? "on" : ""}>{l}</a>)}
+        {canCreate && <a href="#/new" className={hash === "#/new" ? "on" : ""}>+ Create</a>}
+      </nav>
       <main>
         {note && <div className={`note ${note.kind}`}><span>{note.text}</span><button className="ghost" onClick={() => setNote(null)}>×</button></div>}
         {slug ? <Tournament slug={slug} userId={userId} notify={notify} />
           : hash === "#/new" ? <NewTournament userId={userId} notify={notify} />
+          : hash === "#/tournaments" ? <Tournaments />
+          : hash === "#/modes" ? <Modes />
+          : hash === "#/about" ? <About />
           : <Home userId={userId} />}
       </main>
       <footer><span>Powered by</span><img src={`${import.meta.env.BASE_URL}pacecorp-logo.png`} alt="" /><b>PaceCorp</b></footer>
@@ -70,6 +84,11 @@ function Home({ userId }: { userId?: string }) {
     <h2>Public tournaments</h2>
     {pub.length === 0 && <p className="dim">No public tournaments yet.</p>}
     <div className="grid">{pub.map(row)}</div>
+    <section><h2>How it works</h2><div className="grid3">
+      {[["1 · Create", "Pick the game, format and series length."], ["2 · Register", "Add players yourself or let them sign up."], ["3 · Play live", "Report scores and winners advance automatically."]]
+        .map(([a, b]) => <div className="card3" key={a}><b>{a}</b><p>{b}</p></div>)}</div></section>
+    <section><h2>Games</h2><div className="chips">{["Rocket League", "EA FC", "Tekken"].map((g) => <span key={g}>{g}</span>)}</div>
+      <p className="dim">See everything Slipstream supports on the <a href="#/modes">Modes</a> page.</p></section>
   </>);
 }
 
@@ -280,5 +299,55 @@ function MatchBox({ m, slotName, owner, onReport }: { m: Match; slotName: (s: Sl
     <div className={`row ${win(m.b)}`}><span>{slotName(m.b)}</span><span>{m.score?.b ?? ""}</span></div>
     {owner && m.status === "ready" && <div className="row"><span className="dim">Bo{m.bestOf}</span>
       <span><input type="number" min={0} value={a} onChange={(e) => setA(+e.target.value)} /> – <input type="number" min={0} value={b} onChange={(e) => setB(+e.target.value)} /> <button onClick={() => onReport(a, b)}>OK</button></span></div>}
+  </div>);
+}
+
+function Tournaments() {
+  const [list, setList] = useState<any[]>([]);
+  const [tab, setTab] = useState("all");
+  useEffect(() => {
+    supabase.from("tournaments").select("id,name,slug,status,games(name)").eq("visibility", "public").neq("status", "draft")
+      .order("created_at", { ascending: false }).then(({ data }) => setList(data ?? []));
+  }, []);
+  const tabs = [["all", "All"], ["live", "Live"], ["registration", "Open"], ["complete", "Finished"]];
+  const shown = list.filter((t) => tab === "all" || t.status === tab);
+  return (<><h2>Tournaments</h2>
+    <div className="bar">{tabs.map(([k, l]) => <button key={k} className={tab === k ? "" : "ghost"} onClick={() => setTab(k!)}>{l}</button>)}</div>
+    {shown.length === 0 && <p className="dim">Nothing here yet.</p>}
+    <div className="grid">{shown.map((t) => <a key={t.id} className="card" href={`#/t/${t.slug}`}>
+      <span><b>{t.name}</b><br /><span className="dim">{t.games?.name ?? ""}</span></span><span className={`badge ${t.status}`}>{t.status}</span></a>)}</div></>);
+}
+
+const MODES: { title: string; items: [string, string, boolean][] }[] = [
+  { title: "Tournament formats", items: [
+    ["Single elimination", "One loss and you are out. Optional third-place match.", true],
+    ["Double elimination", "Winners and losers brackets, with an optional grand final reset.", true],
+    ["Round robin", "Everyone plays everyone.", false],
+    ["Swiss", "Fixed rounds, paired by record.", false],
+    ["Groups + knockout", "A group stage that feeds a bracket.", false]] },
+  { title: "Player modes", items: [
+    ["1v1", "Solo players. Ready to use.", true], ["2v2", "Duo teams.", false], ["3v3", "Trios.", false], ["5v5", "Full squads.", false]] },
+  { title: "Series length", items: [["Best of 1, 3, 5 or 7", "Choose one length for the event and a longer one for the finals.", true]] },
+  { title: "Games", items: [
+    ["Rocket League", "The first event runs here as 1v1.", true], ["EA FC", "1v1 brackets work today.", true],
+    ["Tekken", "1v1 brackets work today.", true], ["More titles", "Any 1v1 game works already; game presets come later.", false]] },
+];
+
+function Modes() {
+  return (<><h2>Modes</h2><p className="dim">What Slipstream can run today, and what is coming next.</p>
+    {MODES.map((g) => <section key={g.title}><h3>{g.title}</h3><div className="grid">
+      {g.items.map(([name, text, ready]) => <div className="card3" key={name}>
+        <div className="between"><b>{name}</b><span className={`badge ${ready ? "live" : "soon"}`}>{ready ? "Ready" : "Soon"}</span></div><p>{text}</p></div>)}</div></section>)}</>);
+}
+
+function About() {
+  return (<div className="about">
+    <h2>About Slipstream</h2>
+    <p>Slipstream is a fast, clean bracket platform for esports and real-world sports. Create a tournament, add players, report scores, and share one live link. Winners advance on their own.</p>
+    <h3>Today</h3>
+    <p>Single and double elimination brackets, best-of series, player registration, bulk player import, seeding, live updates and a full undo for score mistakes. The first event is a 1v1 Rocket League tournament.</p>
+    <h3>Next</h3>
+    <p>Team modes (2v2, 3v3, 5v5), leagues and group stages, custom rules, and later a live hub for scores and fixtures across sports and esports. These are plans, not promises of a date.</p>
+    <div className="powered"><img src={`${import.meta.env.BASE_URL}pacecorp-logo.png`} alt="" /><span>Slipstream is built and run by <b>PaceCorp</b>, the team behind NightRace.</span></div>
   </div>);
 }
