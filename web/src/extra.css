@@ -45,3 +45,5 @@ footer{display:flex;gap:8px;justify-content:center;align-items:center;color:var(
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.chips span{padding:6px 14px;border:1px solid var(--line);border-radius:99px;background:var(--card)}
 section{margin-top:28px}.about{max-width:720px;margin:0 auto}.about p{color:#c9d2e4}
 .powered{display:flex;gap:14px;align-items:center;margin-top:28px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--card)}.powered img{height:54px;border-radius:50%}
+.badge.completed{color:var(--acc);border-color:var(--acc)}.badge.registration,.badge.seeding{color:#6cb6ff;border-color:#6cb6ff}.badge.cancelled{color:#ff8a8a;border-color:#ff8a8a}
+.gr{display:flex;gap:6px;align-items:center;padding:4px 12px}.entry{border-top:1px solid var(--line);padding:6px 0}.entry .bar{padding:0 12px;margin:4px 0}
