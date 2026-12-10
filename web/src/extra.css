@@ -1,0 +1,6 @@
+.note{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;border-radius:8px;margin:0 0 12px;border:1px solid var(--line);background:var(--card)}
+.note.err{border-color:#ff6b6b;color:#ffb3b3}.note.ok{border-color:#3ecf8e;color:#a8f0cf}
+form.f{display:grid;gap:10px;max-width:420px}form.f label{display:grid;gap:4px;color:var(--dim)}
+input[type=text],select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px;font:inherit}
+.pl{display:flex;gap:8px;align-items:center;padding:4px 0}.pl .n{width:24px;color:var(--dim)}.pl .grow{flex:1}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center}

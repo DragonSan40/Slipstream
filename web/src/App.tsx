@@ -2,11 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
 import { rebuild, bestOfPreset, champion, type Match, type Slot } from "../../supabase/functions/_shared/bracket-engine.ts";
+import "./extra.css";
 
 type T = { id: string; owner_id: string; name: string; slug: string; status: string; format: "single" | "double";
   best_of: number; finals_best_of: number; third_place: boolean; grand_final_reset: boolean };
-type P = { id: string; display_name: string; seed: number | null; status: string };
+type P = { id: string; user_id: string | null; display_name: string; seed: number | null; status: string };
 type R = { seq: number; match_id: string; winner_id: string; score_a: number | null; score_b: number | null };
+type L = { id: string; name: string; slug: string; status: string };
+type Notify = (text: string, kind?: "ok" | "err") => void;
+const oauth = (provider: "google" | "discord") =>
+  supabase.auth.signInWithOAuth({ provider, options: { redirectTo: location.origin + location.pathname } });
 
 function useHash() {
   const [h, setH] = useState(location.hash);
@@ -17,11 +22,15 @@ function useHash() {
 export default function App() {
   const hash = useHash();
   const [session, setSession] = useState<Session | null>(null);
+  const [note, setNote] = useState<{ text: string; kind: "ok" | "err" } | null>(null);
+  const notify: Notify = (text, kind = "ok") => { setNote({ text, kind }); if (kind === "ok") setTimeout(() => setNote(null), 4000); };
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => data.subscription.unsubscribe();
   }, []);
+  useEffect(() => setNote(null), [hash]);
+  const userId = session?.user.id;
   const slug = hash.startsWith("#/t/") ? hash.slice(4) : null;
   return (
     <>
@@ -29,36 +38,123 @@ export default function App() {
         <a href="#/" style={{ textDecoration: "none", fontWeight: 700, fontSize: 18 }}>Slipstream</a>
         {session
           ? <button className="ghost" onClick={() => supabase.auth.signOut()}>Sign out</button>
-          : <span>
-              <button onClick={() => supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname } })}>Sign in with Google</button>{" "}
-              <button className="ghost" onClick={() => supabase.auth.signInWithOAuth({ provider: "discord", options: { redirectTo: location.origin + location.pathname } })}>Discord</button>
-          </span>}
+          : <span><button onClick={() => oauth("google")}>Sign in with Google</button>{" "}<button className="ghost" onClick={() => oauth("discord")}>Discord</button></span>}
       </header>
-      <main>{slug ? <Tournament slug={slug} userId={session?.user.id} /> : <Home />}</main>
+      <main>
+        {note && <div className={`note ${note.kind}`}><span>{note.text}</span><button className="ghost" onClick={() => setNote(null)}>×</button></div>}
+        {slug ? <Tournament slug={slug} userId={userId} notify={notify} />
+          : hash === "#/new" ? <NewTournament userId={userId} notify={notify} />
+          : <Home userId={userId} />}
+      </main>
       <footer>Powered by PaceCorp</footer>
     </>
   );
 }
 
-function Home() {
-  const [list, setList] = useState<{ id: string; name: string; slug: string; status: string }[]>([]);
-  useEffect(() => { supabase.from("tournaments").select("id,name,slug,status").eq("visibility", "public").order("created_at", { ascending: false }).then(({ data }) => setList(data ?? [])); }, []);
-  return (<><h2>Tournaments</h2>{list.length === 0 && <p className="dim">No public tournaments yet.</p>}
-    {list.map((t) => <p key={t.id}><a href={`#/t/${t.slug}`}>{t.name}</a> <span className="dim">· {t.status}</span></p>)}</>);
+function Home({ userId }: { userId?: string }) {
+  const [pub, setPub] = useState<L[]>([]);
+  const [mine, setMine] = useState<L[]>([]);
+  const [canCreate, setCanCreate] = useState(false);
+  const cols = "id,name,slug,status";
+  useEffect(() => {
+    supabase.from("tournaments").select(cols).eq("visibility", "public").order("created_at", { ascending: false }).then(({ data }) => setPub(data ?? []));
+    if (!userId) { setMine([]); setCanCreate(false); return; }
+    supabase.from("tournaments").select(cols).eq("owner_id", userId).order("created_at", { ascending: false }).then(({ data }) => setMine(data ?? []));
+    supabase.from("allowed_creators").select("user_id").eq("user_id", userId).maybeSingle().then(({ data }) => setCanCreate(!!data));
+  }, [userId]);
+  const row = (t: L) => <p key={t.id}><a href={`#/t/${t.slug}`}>{t.name}</a> <span className="dim">· {t.status}</span></p>;
+  return (<>
+    {canCreate && <p><a href="#/new"><button>+ New tournament</button></a></p>}
+    {mine.length > 0 && <><h2>My tournaments</h2>{mine.map(row)}</>}
+    <h2>Public tournaments</h2>
+    {pub.length === 0 && <p className="dim">No public tournaments yet.</p>}
+    {pub.map(row)}
+  </>);
 }
 
-function Tournament({ slug, userId }: { slug: string; userId?: string }) {
+function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) {
+  const [games, setGames] = useState<{ id: number; name: string }[]>([]);
+  const [f, setF] = useState({ name: "", game_id: "", format: "single", best_of: "3", finals_best_of: "5", third_place: false, grand_final_reset: true });
+  useEffect(() => { supabase.from("games").select("id,name").then(({ data }) => { setGames(data ?? []); if (data?.[0]) setF((x) => ({ ...x, game_id: String(data[0]!.id) })); }); }, []);
+  if (!userId) return <p>Sign in to create a tournament.</p>;
+  const submit = async () => {
+    const name = f.name.trim();
+    if (!name) return notify("Give the tournament a name.", "err");
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Math.random().toString(36).slice(2, 6);
+    const { error } = await supabase.from("tournaments").insert({
+      owner_id: userId, name, slug, game_id: Number(f.game_id) || null, format: f.format,
+      best_of: Number(f.best_of), finals_best_of: Number(f.finals_best_of), third_place: f.third_place, grand_final_reset: f.grand_final_reset });
+    if (error) return notify(error.message.includes("row-level security") ? "Your account is not on the organizer list yet." : error.message, "err");
+    location.hash = `#/t/${slug}`;
+  };
+  const set = (k: string, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
+  const bo = (k: "best_of" | "finals_best_of") => <select value={f[k]} onChange={(e) => set(k, e.target.value)}>{[1, 3, 5, 7].map((n) => <option key={n} value={n}>Best of {n}</option>)}</select>;
+  return (<><h2>New tournament</h2><form className="f" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+    <label>Name<input type="text" value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
+    <label>Game<select value={f.game_id} onChange={(e) => set("game_id", e.target.value)}>{games.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>
+    <label>Format<select value={f.format} onChange={(e) => set("format", e.target.value)}><option value="single">Single elimination</option><option value="double">Double elimination</option></select></label>
+    <label>Matches<span>{bo("best_of")}</span></label>
+    <label>Finals<span>{bo("finals_best_of")}</span></label>
+    {f.format === "single"
+      ? <label><span><input type="checkbox" checked={f.third_place} onChange={(e) => set("third_place", e.target.checked)} /> Third place match</span></label>
+      : <label><span><input type="checkbox" checked={f.grand_final_reset} onChange={(e) => set("grand_final_reset", e.target.checked)} /> Grand final reset</span></label>}
+    <div><button type="submit">Create</button></div>
+  </form></>);
+}
+
+function Manage({ t, people, reload, notify }: { t: T; people: P[]; reload: () => Promise<void>; notify: Notify }) {
+  const [name, setName] = useState("");
+  const [ask, setAsk] = useState(false);
+  const list = people.filter((p) => p.status === "active").sort((a, b) => (a.seed ?? 1e9) - (b.seed ?? 1e9));
+  const min = t.format === "double" ? 3 : 2;
+  const fail = (e: { message: string } | null) => { if (e) notify(e.message, "err"); return !!e; };
+  const saveOrder = async (ids: string[]) => { if (!fail((await supabase.rpc("set_seeds", { tid: t.id, ids })).error)) await reload(); };
+  const add = async () => {
+    const n = name.trim(); if (!n) return;
+    const { data, error } = await supabase.from("participants").insert({ tournament_id: t.id, display_name: n }).select("id").single();
+    if (fail(error) || !data) return;
+    setName(""); await saveOrder([...list.map((p) => p.id), data.id]);
+  };
+  const move = (i: number, d: number) => { const ids = list.map((p) => p.id); const j = i + d; if (j < 0 || j >= ids.length) return; [ids[i], ids[j]] = [ids[j]!, ids[i]!]; saveOrder(ids); };
+  const shuffle = () => { const ids = list.map((p) => p.id); for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j]!, ids[i]!]; } saveOrder(ids); };
+  const remove = async (id: string) => { if (!fail((await supabase.from("participants").delete().eq("id", id)).error)) await saveOrder(list.filter((p) => p.id !== id).map((p) => p.id)); };
+  const setStatus = async (status: string, msg: string) => { if (!fail((await supabase.from("tournaments").update({ status }).eq("id", t.id)).error)) { notify(msg); await reload(); } };
+  const goLive = async () => {
+    setAsk(false);
+    if (list.length < min) return notify(`Add at least ${min} players first.`, "err");
+    if (fail((await supabase.rpc("set_seeds", { tid: t.id, ids: list.map((p) => p.id) })).error)) return;
+    await setStatus("live", "The tournament is live.");
+  };
+  return (<>
+    <h3>Organizer tools</h3>
+    <form className="bar" onSubmit={(e) => { e.preventDefault(); add(); }}>
+      <input type="text" placeholder="Player name" value={name} onChange={(e) => setName(e.target.value)} /><button type="submit">Add player</button>
+      <button type="button" className="ghost" onClick={shuffle}>Shuffle seeds</button>
+    </form>
+    {list.length === 0 && <p className="dim">No players yet.</p>}
+    {list.map((p, i) => <div className="pl" key={p.id}><span className="n">{i + 1}</span><span className="grow">{p.display_name}</span>
+      <button className="ghost" onClick={() => move(i, -1)}>▲</button><button className="ghost" onClick={() => move(i, 1)}>▼</button><button className="ghost" onClick={() => remove(p.id)}>✕</button></div>)}
+    <div className="bar">
+      {t.status === "draft" && <button className="ghost" onClick={() => setStatus("registration", "Registration is open.")}>Open registration</button>}
+      {!ask ? <button onClick={() => setAsk(true)}>Go live…</button>
+        : <><span>Lock seeds and start the bracket?</span><button onClick={goLive}>Yes, go live</button><button className="ghost" onClick={() => setAsk(false)}>Cancel</button></>}
+    </div>
+  </>);
+}
+
+function Tournament({ slug, userId, notify }: { slug: string; userId?: string; notify: Notify }) {
   const [t, setT] = useState<T | null>(null);
   const [people, setPeople] = useState<P[]>([]);
   const [results, setResults] = useState<R[]>([]);
   const [missing, setMissing] = useState(false);
+  const [askUndo, setAskUndo] = useState(false);
 
   const load = async () => {
     const { data: tt } = await supabase.from("tournaments").select("*").eq("slug", slug).maybeSingle();
     if (!tt) { setMissing(true); return; }
     setT(tt);
     const [p, r] = await Promise.all([
-      supabase.from("participants").select("id,display_name,seed,status").eq("tournament_id", tt.id).order("seed"),
+      supabase.from("participants").select("id,user_id,display_name,seed,status").eq("tournament_id", tt.id).order("seed"),
       supabase.from("match_results").select("*").eq("tournament_id", tt.id).order("seq"),
     ]);
     setPeople(p.data ?? []); setResults(r.data ?? []);
@@ -88,29 +184,45 @@ function Tournament({ slug, userId }: { slug: string; userId?: string }) {
   if (missing) return <p>Tournament not found.</p>;
   if (!t) return <p className="dim">Loading…</p>;
   const isOwner = userId === t.owner_id;
-  const call = async (body: object) => {
+  const registered = people.some((p) => p.user_id === userId);
+  const call = async (body: object, okText?: string) => {
     const { data, error } = await supabase.functions.invoke("report-result", { body: { tournament_id: t.id, ...body } });
-    if (error) alert(error.message); else if (data?.error) alert(data.error); else load();
+    if (error) notify(error.message, "err"); else if (data?.error) notify(data.error, "err"); else { if (okText) notify(okText); load(); }
+  };
+  const register = async () => {
+    if (!userId) return;
+    const { data: pr } = await supabase.from("profiles").select("display_name").eq("id", userId).single();
+    const { error } = await supabase.from("participants").insert({ tournament_id: t.id, user_id: userId, display_name: pr?.display_name ?? "Player" });
+    if (error) notify(error.code === "23505" ? "You are already registered." : error.message, "err"); else { notify("You are registered."); load(); }
   };
   const slotName = (s: Slot) => s.kind === "entrant" ? names[s.id] ?? "?" : s.kind === "bye" ? "BYE" : "TBD";
   const champ = bracket ? champion(bracket) : null;
   const sides = [["W", "Winners"], ["L", "Losers"], ["GF", "Grand final"], ["T", "Third place"]] as const;
+  const open = t.status === "draft" || t.status === "registration";
 
   return (<>
     <h2>{t.name} <span className="dim" style={{ fontSize: 14 }}>· {t.status} · {t.format === "single" ? "Single" : "Double"} elimination</span></h2>
     {champ && <h3>🏆 Champion: {names[champ]}</h3>}
-    {!bracket && <><p className="dim">The bracket appears when the tournament goes live.</p>
-      <h3>Players ({people.length})</h3>{people.map((p) => <div key={p.id}>{p.seed ?? "–"}. {p.display_name}</div>)}</>}
+    {t.status === "registration" && !registered && (userId
+      ? <p><button onClick={register}>Register for this tournament</button></p>
+      : <p className="dim">Sign in to register.</p>)}
+    {t.status === "registration" && registered && <p className="dim">You are registered.</p>}
+    {isOwner && open && <Manage t={t} people={people} reload={load} notify={notify} />}
+    {!isOwner && open && <><p className="dim">The bracket appears when the tournament goes live.</p>
+      <h3>Players ({people.length})</h3>{people.map((p) => <div key={p.id}>{p.display_name}</div>)}</>}
     {bracket && sides.map(([side, label]) => {
       const ms = Object.values(bracket.matches).filter((m) => m.side === side);
       if (!ms.length) return null;
       const rounds = [...new Set(ms.map((m) => m.round))].sort((a, b) => a - b);
       return (<div key={side}><h3>{label}</h3><div className="cols">
         {rounds.map((r) => <div className="col" key={r}>{ms.filter((m) => m.round === r).sort((a, b) => a.position - b.position)
-          .map((m) => <MatchBox key={m.id} m={m} slotName={slotName} owner={isOwner && t.status === "live"} onReport={(a, b) => call({ action: "report", match_id: m.id, score_a: a, score_b: b })} />)}</div>)}
+          .map((m) => <MatchBox key={m.id} m={m} slotName={slotName} owner={isOwner && t.status === "live"} onReport={(a, b) => call({ action: "report", match_id: m.id, score_a: a, score_b: b }, "Score saved.")} />)}</div>)}
       </div></div>);
     })}
-    {isOwner && bracket && results.length > 0 && <p><button className="ghost" onClick={() => confirm("Undo the last reported result?") && call({ action: "undo" })}>Undo last result</button></p>}
+    {isOwner && bracket && results.length > 0 && <div className="bar">
+      {!askUndo ? <button className="ghost" onClick={() => setAskUndo(true)}>Undo last result</button>
+        : <><span>Undo the last reported result?</span><button onClick={() => { setAskUndo(false); call({ action: "undo" }, "Last result undone."); }}>Yes, undo</button><button className="ghost" onClick={() => setAskUndo(false)}>Cancel</button></>}
+    </div>}
   </>);
 }
 
