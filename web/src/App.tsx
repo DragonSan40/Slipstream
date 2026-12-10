@@ -34,11 +34,12 @@ export default function App() {
   const slug = hash.startsWith("#/t/") ? hash.slice(4) : null;
   return (
     <>
-      <header>
-        <a href="#/" style={{ textDecoration: "none", fontWeight: 700, fontSize: 18 }}>Slipstream</a>
-        {session
+      <header className="top">
+        <span />
+        <a href="#/" className="brand"><img src={`${import.meta.env.BASE_URL}pace-wing.png`} alt="" /><span>SLIPSTREAM</span></a>
+        <span className="side">{session
           ? <button className="ghost" onClick={() => supabase.auth.signOut()}>Sign out</button>
-          : <span><button onClick={() => oauth("google")}>Sign in with Google</button>{" "}<button className="ghost" onClick={() => oauth("discord")}>Discord</button></span>}
+          : <><button onClick={() => oauth("google")}>Sign in with Google</button><button className="ghost" onClick={() => oauth("discord")}>Discord</button></>}</span>
       </header>
       <main>
         {note && <div className={`note ${note.kind}`}><span>{note.text}</span><button className="ghost" onClick={() => setNote(null)}>×</button></div>}
@@ -46,7 +47,7 @@ export default function App() {
           : hash === "#/new" ? <NewTournament userId={userId} notify={notify} />
           : <Home userId={userId} />}
       </main>
-      <footer>Powered by PaceCorp</footer>
+      <footer><span>Powered by</span><img src={`${import.meta.env.BASE_URL}pacecorp-logo.png`} alt="" /><b>PaceCorp</b></footer>
     </>
   );
 }
@@ -62,13 +63,13 @@ function Home({ userId }: { userId?: string }) {
     supabase.from("tournaments").select(cols).eq("owner_id", userId).order("created_at", { ascending: false }).then(({ data }) => setMine(data ?? []));
     supabase.from("allowed_creators").select("user_id").eq("user_id", userId).maybeSingle().then(({ data }) => setCanCreate(!!data));
   }, [userId]);
-  const row = (t: L) => <p key={t.id}><a href={`#/t/${t.slug}`}>{t.name}</a> <span className="dim">· {t.status}</span></p>;
+  const row = (t: L) => <a key={t.id} className="card" href={`#/t/${t.slug}`}><b>{t.name}</b><span className={`badge ${t.status}`}>{t.status}</span></a>;
   return (<>
-    {canCreate && <p><a href="#/new"><button>+ New tournament</button></a></p>}
-    {mine.length > 0 && <><h2>My tournaments</h2>{mine.map(row)}</>}
+    <section className="hero"><h1>Run your tournament.</h1><p>Live brackets for esports and sports, shareable with one link.</p>{canCreate && <a href="#/new"><button>+ New tournament</button></a>}</section>
+    {mine.length > 0 && <><h2>My tournaments</h2><div className="grid">{mine.map(row)}</div></>}
     <h2>Public tournaments</h2>
     {pub.length === 0 && <p className="dim">No public tournaments yet.</p>}
-    {pub.map(row)}
+    <div className="grid">{pub.map(row)}</div>
   </>);
 }
 
@@ -104,6 +105,7 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
 
 function Manage({ t, people, reload, notify }: { t: T; people: P[]; reload: () => Promise<void>; notify: Notify }) {
   const [name, setName] = useState("");
+  const [bulk, setBulk] = useState("");
   const [ask, setAsk] = useState(false);
   const list = people.filter((p) => p.status === "active").sort((a, b) => (a.seed ?? 1e9) - (b.seed ?? 1e9));
   const min = t.format === "double" ? 3 : 2;
@@ -125,12 +127,38 @@ function Manage({ t, people, reload, notify }: { t: T; people: P[]; reload: () =
     if (fail((await supabase.rpc("set_seeds", { tid: t.id, ids: list.map((p) => p.id) })).error)) return;
     await setStatus("live", "The tournament is live.");
   };
+  const addMany = async (raw: string[]) => {
+    const have = new Set(list.map((p) => p.display_name.toLowerCase()));
+    const names = [...new Set(raw.map((x) => x.trim()).filter(Boolean))].filter((n) => !have.has(n.toLowerCase())).slice(0, 256);
+    if (!names.length) return notify("No new names found.", "err");
+    const { data, error } = await supabase.from("participants").insert(names.map((display_name) => ({ tournament_id: t.id, display_name }))).select("id");
+    if (fail(error) || !data) return;
+    await saveOrder([...list.map((p) => p.id), ...data.map((d) => d.id)]);
+    setBulk(""); notify(`Added ${names.length} players.`);
+  };
+  // Lines, commas, semicolons or tabs separate names (so "Aarav Sharma" stays one name); a single line of words splits on spaces.
+  const splitNames = (txt: string) => (/[\n\r,;\t]/.test(txt) ? txt.split(/[\n\r,;\t]+/) : txt.split(/\s+/));
+  const onFile = async (f?: File) => {
+    if (!f) return;
+    try {
+      let rows: string[][];
+      if (/\.xlsx$/i.test(f.name)) { const { default: readXlsx } = await import("read-excel-file"); rows = (await readXlsx(f)).map((r) => r.map((c) => String(c ?? ""))); }
+      else rows = (await f.text()).split(/\r?\n/).map((l) => l.split(/[,;\t]/));
+      const col = rows.map((r) => (r.find((c) => c.trim()) ?? "").trim()).filter(Boolean);
+      await addMany(/^(name|names|player|players|username|gamertag)$/i.test(col[0] ?? "") ? col.slice(1) : col);
+    } catch { notify("Could not read that file. Use .xlsx, .csv or .txt with names in the first column.", "err"); }
+  };
   return (<>
     <h3>Organizer tools</h3>
     <form className="bar" onSubmit={(e) => { e.preventDefault(); add(); }}>
       <input type="text" placeholder="Player name" value={name} onChange={(e) => setName(e.target.value)} /><button type="submit">Add player</button>
       <button type="button" className="ghost" onClick={shuffle}>Shuffle seeds</button>
     </form>
+    <details className="bulk"><summary>Add many players (paste or upload)</summary>
+      <textarea rows={5} placeholder="One name per line, or names separated by commas or spaces" value={bulk} onChange={(e) => setBulk(e.target.value)} />
+      <div className="bar"><button onClick={() => addMany(splitNames(bulk))}>Add names</button>
+        <label className="file ghost">Upload CSV / Excel (.xlsx)<input type="file" accept=".csv,.txt,.xlsx" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} /></label></div>
+    </details>
     {list.length === 0 && <p className="dim">No players yet.</p>}
     {list.map((p, i) => <div className="pl" key={p.id}><span className="n">{i + 1}</span><span className="grow">{p.display_name}</span>
       <button className="ghost" onClick={() => move(i, -1)}>▲</button><button className="ghost" onClick={() => move(i, 1)}>▼</button><button className="ghost" onClick={() => remove(p.id)}>✕</button></div>)}
@@ -148,6 +176,7 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
   const [results, setResults] = useState<R[]>([]);
   const [missing, setMissing] = useState(false);
   const [askUndo, setAskUndo] = useState(false);
+  const [regName, setRegName] = useState<string | null>(null);
 
   const load = async () => {
     const { data: tt } = await supabase.from("tournaments").select("*").eq("slug", slug).maybeSingle();
@@ -189,11 +218,16 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
     const { data, error } = await supabase.functions.invoke("report-result", { body: { tournament_id: t.id, ...body } });
     if (error) notify(error.message, "err"); else if (data?.error) notify(data.error, "err"); else { if (okText) notify(okText); load(); }
   };
-  const register = async () => {
+  const startRegister = async () => {
     if (!userId) return;
     const { data: pr } = await supabase.from("profiles").select("display_name").eq("id", userId).single();
-    const { error } = await supabase.from("participants").insert({ tournament_id: t.id, user_id: userId, display_name: pr?.display_name ?? "Player" });
-    if (error) notify(error.code === "23505" ? "You are already registered." : error.message, "err"); else { notify("You are registered."); load(); }
+    setRegName(pr?.display_name ?? "");
+  };
+  const register = async () => {
+    const n = (regName ?? "").trim();
+    if (!userId || !n) return notify("Enter a player name.", "err");
+    const { error } = await supabase.from("participants").insert({ tournament_id: t.id, user_id: userId, display_name: n });
+    if (error) notify(error.code === "23505" ? "You are already registered." : error.message, "err"); else { notify("You are registered."); setRegName(null); load(); }
   };
   const slotName = (s: Slot) => s.kind === "entrant" ? names[s.id] ?? "?" : s.kind === "bye" ? "BYE" : "TBD";
   const champ = bracket ? champion(bracket) : null;
@@ -202,9 +236,13 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
 
   return (<>
     <h2>{t.name} <span className="dim" style={{ fontSize: 14 }}>· {t.status} · {t.format === "single" ? "Single" : "Double"} elimination</span></h2>
-    {champ && <h3>🏆 Champion: {names[champ]}</h3>}
+    {champ && <div className="champ"><span>🏆 Champion</span><b>{names[champ]}</b></div>}
     {t.status === "registration" && !registered && (userId
-      ? <p><button onClick={register}>Register for this tournament</button></p>
+      ? (regName === null
+          ? <p><button onClick={startRegister}>Register for this tournament</button></p>
+          : <form className="bar" onSubmit={(e) => { e.preventDefault(); register(); }}>
+              <input type="text" value={regName} onChange={(e) => setRegName(e.target.value)} placeholder="Your player name" />
+              <button type="submit">Confirm registration</button><button type="button" className="ghost" onClick={() => setRegName(null)}>Cancel</button></form>)
       : <p className="dim">Sign in to register.</p>)}
     {t.status === "registration" && registered && <p className="dim">You are registered.</p>}
     {isOwner && open && <Manage t={t} people={people} reload={load} notify={notify} />}
@@ -215,8 +253,8 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
       if (!ms.length) return null;
       const rounds = [...new Set(ms.map((m) => m.round))].sort((a, b) => a - b);
       return (<div key={side}><h3>{label}</h3><div className="cols">
-        {rounds.map((r) => <div className="col" key={r}>{ms.filter((m) => m.round === r).sort((a, b) => a.position - b.position)
-          .map((m) => <MatchBox key={m.id} m={m} slotName={slotName} owner={isOwner && t.status === "live"} onReport={(a, b) => call({ action: "report", match_id: m.id, score_a: a, score_b: b }, "Score saved.")} />)}</div>)}
+        {rounds.map((r) => <div className="col" key={r}><div className="rt">{roundLabel(side, r, rounds.length)}</div><div className="ms">{ms.filter((m) => m.round === r).sort((a, b) => a.position - b.position)
+          .map((m) => <MatchBox key={m.id} m={m} slotName={slotName} owner={isOwner && t.status === "live"} onReport={(a, b) => call({ action: "report", match_id: m.id, score_a: a, score_b: b }, "Score saved.")} />)}</div></div>)}
       </div></div>);
     })}
     {isOwner && bracket && results.length > 0 && <div className="bar">
@@ -224,6 +262,14 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
         : <><span>Undo the last reported result?</span><button onClick={() => { setAskUndo(false); call({ action: "undo" }, "Last result undone."); }}>Yes, undo</button><button className="ghost" onClick={() => setAskUndo(false)}>Cancel</button></>}
     </div>}
   </>);
+}
+
+function roundLabel(side: string, r: number, n: number) {
+  if (side === "GF") return r === 1 ? "Grand final" : "Grand final reset";
+  if (side === "T") return "Third place";
+  if (side === "W" && r === n) return "Final";
+  if (side === "W" && r === n - 1) return "Semifinals";
+  return `Round ${r}`;
 }
 
 function MatchBox({ m, slotName, owner, onReport }: { m: Match; slotName: (s: Slot) => string; owner: boolean; onReport: (a: number, b: number) => void }) {
