@@ -4,10 +4,14 @@ import { supabase } from "./supabase";
 import { rebuild, bestOfPreset, champion, type Match, type Slot } from "../../supabase/functions/_shared/bracket-engine.ts";
 import "./extra.css";
 
+type Scoring = "sets" | "points" | "winloss";
+type GameRow = { a: number; b: number; tb?: boolean };
 type T = { id: string; owner_id: string; name: string; slug: string; status: string; format: "single" | "double";
-  best_of: number; finals_best_of: number; third_place: boolean; grand_final_reset: boolean };
+  best_of: number; finals_best_of: number; third_place: boolean; grand_final_reset: boolean; scoring_type: Scoring };
 type P = { id: string; user_id: string | null; display_name: string; seed: number | null; status: string };
-type R = { seq: number; match_id: string; winner_id: string; score_a: number | null; score_b: number | null };
+type R = { seq: number; match_id: string; winner_id: string | null; score_a: number | null; score_b: number | null;
+  games: GameRow[] | null; status: "final" | "awaiting_host"; note: string | null };
+type Admin = { user_id: string; name: string };
 type L = { id: string; name: string; slug: string; status: string };
 type Notify = (text: string, kind?: "ok" | "err") => void;
 const oauth = (provider: "google" | "discord") =>
@@ -92,29 +96,38 @@ function Home({ userId }: { userId?: string }) {
   </>);
 }
 
+type G = { id: number; name: string; icon: string | null; scoring_type: Scoring; default_best_of: number };
+const SCORING_LABEL: Record<Scoring, string> = { sets: "Sets / games", points: "Points total", winloss: "Win / loss only" };
+
 function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) {
-  const [games, setGames] = useState<{ id: number; name: string }[]>([]);
-  const [f, setF] = useState({ name: "", game_id: "", format: "single", best_of: "3", finals_best_of: "5", third_place: false, grand_final_reset: true });
-  useEffect(() => { supabase.from("games").select("id,name").then(({ data }) => { setGames(data ?? []); if (data?.[0]) setF((x) => ({ ...x, game_id: String(data[0]!.id) })); }); }, []);
+  const [games, setGames] = useState<G[]>([]);
+  const [f, setF] = useState({ name: "", game_id: 0, format: "single", best_of: 3, finals_best_of: 5, third_place: false, grand_final_reset: true });
+  const game = games.find((g) => g.id === f.game_id);
+  const sets = (game?.scoring_type ?? "sets") === "sets";
+  const pick = (id: number, list = games) => {
+    const g = list.find((x) => x.id === id);
+    setF((x) => ({ ...x, game_id: id, best_of: g?.default_best_of ?? 3, finals_best_of: (g?.default_best_of ?? 3) + (g?.scoring_type === "sets" ? 2 : 0) }));
+  };
+  useEffect(() => { supabase.from("games").select("id,name,icon,scoring_type,default_best_of").order("id").then(({ data }) => { const d = (data ?? []) as G[]; setGames(d); if (d[0]) pick(d[0].id, d); }); }, []);
   if (!userId) return <p>Sign in to create a tournament.</p>;
   const submit = async () => {
     const name = f.name.trim();
     if (!name) return notify("Give the tournament a name.", "err");
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Math.random().toString(36).slice(2, 6);
     const { error } = await supabase.from("tournaments").insert({
-      owner_id: userId, name, slug, game_id: Number(f.game_id) || null, format: f.format,
-      best_of: Number(f.best_of), finals_best_of: Number(f.finals_best_of), third_place: f.third_place, grand_final_reset: f.grand_final_reset });
+      owner_id: userId, name, slug, game_id: f.game_id || null, format: f.format, scoring_type: game?.scoring_type ?? "sets",
+      best_of: sets ? f.best_of : 1, finals_best_of: sets ? f.finals_best_of : 1, third_place: f.third_place, grand_final_reset: f.grand_final_reset });
     if (error) return notify(error.message.includes("row-level security") ? "Your account is not on the organizer list yet." : error.message, "err");
     location.hash = `#/t/${slug}`;
   };
-  const set = (k: string, v: string | boolean) => setF((x) => ({ ...x, [k]: v }));
-  const bo = (k: "best_of" | "finals_best_of") => <select value={f[k]} onChange={(e) => set(k, e.target.value)}>{[1, 3, 5, 7].map((n) => <option key={n} value={n}>Best of {n}</option>)}</select>;
+  const set = (k: string, v: string | boolean | number) => setF((x) => ({ ...x, [k]: v }));
+  const bo = (k: "best_of" | "finals_best_of") => <select value={f[k]} onChange={(e) => set(k, +e.target.value)}>{[1, 3, 5, 7].map((n) => <option key={n} value={n}>Best of {n}</option>)}</select>;
   return (<><h2>New tournament</h2><form className="f" onSubmit={(e) => { e.preventDefault(); submit(); }}>
     <label>Name<input type="text" value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
-    <label>Game<select value={f.game_id} onChange={(e) => set("game_id", e.target.value)}>{games.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>
+    <label>Game<select value={f.game_id} onChange={(e) => pick(+e.target.value)}>{games.map((g) => <option key={g.id} value={g.id}>{g.icon} {g.name}</option>)}</select></label>
+    {game && <p className="dim" style={{ margin: 0 }}>Scoring: {SCORING_LABEL[game.scoring_type]}</p>}
     <label>Format<select value={f.format} onChange={(e) => set("format", e.target.value)}><option value="single">Single elimination</option><option value="double">Double elimination</option></select></label>
-    <label>Matches<span>{bo("best_of")}</span></label>
-    <label>Finals<span>{bo("finals_best_of")}</span></label>
+    {sets && <><label>Matches<span>{bo("best_of")}</span></label><label>Finals<span>{bo("finals_best_of")}</span></label></>}
     {f.format === "single"
       ? <label><span><input type="checkbox" checked={f.third_place} onChange={(e) => set("third_place", e.target.checked)} /> Third place match</span></label>
       : <label><span><input type="checkbox" checked={f.grand_final_reset} onChange={(e) => set("grand_final_reset", e.target.checked)} /> Grand final reset</span></label>}
@@ -122,10 +135,12 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
   </form></>);
 }
 
-function Manage({ t, people, reload, notify }: { t: T; people: P[]; reload: () => Promise<void>; notify: Notify }) {
+function Manage({ t, people, admins, isHost, hasResults, reload, notify }: { t: T; people: P[]; admins: Admin[]; isHost: boolean; hasResults: boolean; reload: () => Promise<void>; notify: Notify }) {
   const [name, setName] = useState("");
   const [bulk, setBulk] = useState("");
-  const [ask, setAsk] = useState(false);
+  const [ask, setAsk] = useState<"" | "live" | "cancel">("");
+  const [email, setEmail] = useState("");
+  const editable = ["draft", "registration", "seeding"].includes(t.status);
   const list = people.filter((p) => p.status === "active").sort((a, b) => (a.seed ?? 1e9) - (b.seed ?? 1e9));
   const min = t.format === "double" ? 3 : 2;
   const fail = (e: { message: string } | null) => { if (e) notify(e.message, "err"); return !!e; };
@@ -139,13 +154,20 @@ function Manage({ t, people, reload, notify }: { t: T; people: P[]; reload: () =
   const move = (i: number, d: number) => { const ids = list.map((p) => p.id); const j = i + d; if (j < 0 || j >= ids.length) return; [ids[i], ids[j]] = [ids[j]!, ids[i]!]; saveOrder(ids); };
   const shuffle = () => { const ids = list.map((p) => p.id); for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j]!, ids[i]!]; } saveOrder(ids); };
   const remove = async (id: string) => { if (!fail((await supabase.from("participants").delete().eq("id", id)).error)) await saveOrder(list.filter((p) => p.id !== id).map((p) => p.id)); };
-  const setStatus = async (status: string, msg: string) => { if (!fail((await supabase.from("tournaments").update({ status }).eq("id", t.id)).error)) { notify(msg); await reload(); } };
-  const goLive = async () => {
-    setAsk(false);
-    if (list.length < min) return notify(`Add at least ${min} players first.`, "err");
-    if (fail((await supabase.rpc("set_seeds", { tid: t.id, ids: list.map((p) => p.id) })).error)) return;
-    await setStatus("live", "The tournament is live.");
+  const go = async (to: string, msg: string) => {
+    setAsk("");
+    if (!fail((await supabase.rpc("advance_tournament", { tid: t.id, to_status: to })).error)) { notify(msg); await reload(); }
   };
+  const goLive = async () => {
+    if (list.length < min) { setAsk(""); return notify(`Add at least ${min} players first.`, "err"); }
+    if (fail((await supabase.rpc("set_seeds", { tid: t.id, ids: list.map((p) => p.id) })).error)) return;
+    await go("live", "The tournament is live.");
+  };
+  const addAdmin = async () => {
+    const e = email.trim(); if (!e) return;
+    if (!fail((await supabase.rpc("add_admin", { tid: t.id, admin_email: e })).error)) { setEmail(""); notify("Admin added."); await reload(); }
+  };
+  const removeAdmin = async (uid: string) => { if (!fail((await supabase.rpc("remove_admin", { tid: t.id, admin_id: uid })).error)) await reload(); };
   const addMany = async (raw: string[]) => {
     const have = new Set(list.map((p) => p.display_name.toLowerCase()));
     const names = [...new Set(raw.map((x) => x.trim()).filter(Boolean))].filter((n) => !have.has(n.toLowerCase())).slice(0, 256);
@@ -169,6 +191,7 @@ function Manage({ t, people, reload, notify }: { t: T; people: P[]; reload: () =
   };
   return (<>
     <h3>Organizer tools</h3>
+    {editable && <>
     <form className="bar" onSubmit={(e) => { e.preventDefault(); add(); }}>
       <input type="text" placeholder="Player name" value={name} onChange={(e) => setName(e.target.value)} /><button type="submit">Add player</button>
       <button type="button" className="ghost" onClick={shuffle}>Shuffle seeds</button>
@@ -181,11 +204,23 @@ function Manage({ t, people, reload, notify }: { t: T; people: P[]; reload: () =
     {list.length === 0 && <p className="dim">No players yet.</p>}
     {list.map((p, i) => <div className="pl" key={p.id}><span className="n">{i + 1}</span><span className="grow">{p.display_name}</span>
       <button className="ghost" onClick={() => move(i, -1)}>▲</button><button className="ghost" onClick={() => move(i, 1)}>▼</button><button className="ghost" onClick={() => remove(p.id)}>✕</button></div>)}
+    </>}
     <div className="bar">
-      {t.status === "draft" && <button className="ghost" onClick={() => setStatus("registration", "Registration is open.")}>Open registration</button>}
-      {!ask ? <button onClick={() => setAsk(true)}>Go live…</button>
-        : <><span>Lock seeds and start the bracket?</span><button onClick={goLive}>Yes, go live</button><button className="ghost" onClick={() => setAsk(false)}>Cancel</button></>}
+      {t.status === "draft" && <button className="ghost" onClick={() => go("registration", "Registration is open.")}>Open registration</button>}
+      {t.status === "registration" && <button className="ghost" onClick={() => go("seeding", "Registration closed. Time to seed.")}>Close registration</button>}
+      {t.status === "seeding" && <button className="ghost" onClick={() => go("registration", "Registration reopened.")}>Reopen registration</button>}
+      {editable && t.status !== "draft" && (ask !== "live" ? <button onClick={() => setAsk("live")}>Go live…</button>
+        : <><span>Lock seeds and start the bracket?</span><button onClick={goLive}>Yes, go live</button><button className="ghost" onClick={() => setAsk("")}>Cancel</button></>)}
+      {t.status === "draft" && <button onClick={() => go("seeding", "Seeding stage.")}>Skip to seeding</button>}
+      {t.status === "live" && isHost && !hasResults && <button className="ghost" onClick={() => go("seeding", "Back to seeding.")}>Back to seeding</button>}
+      {isHost && (ask !== "cancel" ? <button className="ghost" onClick={() => setAsk("cancel")}>Cancel tournament…</button>
+        : <><span>Cancel for everyone?</span><button onClick={() => go("cancelled", "Tournament cancelled.")}>Yes, cancel</button><button className="ghost" onClick={() => setAsk("")}>No</button></>)}
     </div>
+    {isHost && <><h3>Admins</h3>
+      <p className="dim">Admins can score matches, manage players and seeds, and start the bracket. Only you can decide ties, edit settings or cancel.</p>
+      {admins.map((a) => <div className="pl" key={a.user_id}><span className="grow">{a.name}</span><button className="ghost" onClick={() => removeAdmin(a.user_id)}>✕</button></div>)}
+      <form className="bar" onSubmit={(e) => { e.preventDefault(); addAdmin(); }}>
+        <input type="text" placeholder="Admin's email (they must have signed in once)" value={email} onChange={(e) => setEmail(e.target.value)} /><button type="submit">Add admin</button></form></>}
   </>);
 }
 
@@ -193,6 +228,7 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
   const [t, setT] = useState<T | null>(null);
   const [people, setPeople] = useState<P[]>([]);
   const [results, setResults] = useState<R[]>([]);
+  const [admins, setAdmins] = useState<Admin[]>([]);
   const [missing, setMissing] = useState(false);
   const [askUndo, setAskUndo] = useState(false);
   const [regName, setRegName] = useState<string | null>(null);
@@ -201,11 +237,16 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
     const { data: tt } = await supabase.from("tournaments").select("*").eq("slug", slug).maybeSingle();
     if (!tt) { setMissing(true); return; }
     setT(tt);
-    const [p, r] = await Promise.all([
+    const [p, r, a] = await Promise.all([
       supabase.from("participants").select("id,user_id,display_name,seed,status").eq("tournament_id", tt.id).order("seed"),
       supabase.from("match_results").select("*").eq("tournament_id", tt.id).order("seq"),
+      supabase.from("tournament_admins").select("user_id").eq("tournament_id", tt.id),
     ]);
     setPeople(p.data ?? []); setResults(r.data ?? []);
+    const ids = (a.data ?? []).map((x) => x.user_id as string);
+    if (!ids.length) return setAdmins([]);
+    const { data: pf } = await supabase.from("profiles").select("id,display_name").in("id", ids);
+    setAdmins(ids.map((id) => ({ user_id: id, name: pf?.find((x) => x.id === id)?.display_name ?? "Admin" })));
   };
   useEffect(() => {
     load();
@@ -219,23 +260,28 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
 
   const names = useMemo(() => Object.fromEntries(people.map((p) => [p.id, p.display_name])), [people]);
   const bracket = useMemo(() => {
-    if (!t || t.status === "draft" || t.status === "registration") return null;
+    if (!t || !["live", "completed"].includes(t.status)) return null;
     const entrants = people.filter((p) => p.status === "active" && p.seed != null).map((p) => ({ id: p.id, seed: p.seed! }));
     try {
       return rebuild(
         { format: t.format, thirdPlace: t.third_place, grandFinalReset: t.grand_final_reset, entrants,
-          bestOf: bestOfPreset({ bestOf: t.best_of, finalsBestOf: t.finals_best_of }) },
-        results.map((r) => ({ matchId: r.match_id, winnerId: r.winner_id, score: { a: r.score_a ?? 0, b: r.score_b ?? 0 } })));
+          bestOf: t.scoring_type === "sets" ? bestOfPreset({ bestOf: t.best_of, finalsBestOf: t.finals_best_of }) : () => 1 },
+        results.filter((r) => r.status === "final" && r.winner_id).map((r) => ({ matchId: r.match_id, winnerId: r.winner_id!, score: { a: r.score_a ?? 0, b: r.score_b ?? 0 } })));
     } catch (e) { console.error(e); return null; }
   }, [t, people, results]);
 
   if (missing) return <p>Tournament not found.</p>;
   if (!t) return <p className="dim">Loading…</p>;
-  const isOwner = userId === t.owner_id;
+  const isHost = userId === t.owner_id;
+  const canManage = isHost || admins.some((a) => a.user_id === userId);
   const registered = people.some((p) => p.user_id === userId);
+  const rowFor = Object.fromEntries(results.map((r) => [r.match_id, r]));
+  const open = ["draft", "registration", "seeding"].includes(t.status);
+  const finished = t.status === "completed" || t.status === "cancelled";
   const call = async (body: object, okText?: string) => {
     const { data, error } = await supabase.functions.invoke("report-result", { body: { tournament_id: t.id, ...body } });
-    if (error) notify(error.message, "err"); else if (data?.error) notify(data.error, "err"); else { if (okText) notify(okText); load(); }
+    if (error) notify(error.message, "err"); else if (data?.error) notify(data.error, "err");
+    else { notify(data?.awaiting_host ? "Level after the tiebreak round. The host must decide this match." : okText ?? "Done."); load(); }
   };
   const startRegister = async () => {
     if (!userId) return;
@@ -249,12 +295,12 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
     if (error) notify(error.code === "23505" ? "You are already registered." : error.message, "err"); else { notify("You are registered."); setRegName(null); load(); }
   };
   const slotName = (s: Slot) => s.kind === "entrant" ? names[s.id] ?? "?" : s.kind === "bye" ? "BYE" : "TBD";
-  const champ = bracket ? champion(bracket) : null;
+  const champ = bracket && t.status === "completed" ? champion(bracket) : null;
   const sides = [["W", "Winners"], ["L", "Losers"], ["GF", "Grand final"], ["T", "Third place"]] as const;
-  const open = t.status === "draft" || t.status === "registration";
 
   return (<>
-    <h2>{t.name} <span className="dim" style={{ fontSize: 14 }}>· {t.status} · {t.format === "single" ? "Single" : "Double"} elimination</span></h2>
+    <h2>{t.name} <span className="dim" style={{ fontSize: 14 }}>· {t.status} · {t.format === "single" ? "Single" : "Double"} elimination · {SCORING_LABEL[t.scoring_type]}</span></h2>
+    {t.status === "cancelled" && <p className="note err">This tournament was cancelled.</p>}
     {champ && <div className="champ"><span>🏆 Champion</span><b>{names[champ]}</b></div>}
     {t.status === "registration" && !registered && (userId
       ? (regName === null
@@ -264,8 +310,8 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
               <button type="submit">Confirm registration</button><button type="button" className="ghost" onClick={() => setRegName(null)}>Cancel</button></form>)
       : <p className="dim">Sign in to register.</p>)}
     {t.status === "registration" && registered && <p className="dim">You are registered.</p>}
-    {isOwner && open && <Manage t={t} people={people} reload={load} notify={notify} />}
-    {!isOwner && open && <><p className="dim">The bracket appears when the tournament goes live.</p>
+    {canManage && !finished && <Manage t={t} people={people} admins={admins} isHost={isHost} hasResults={results.length > 0} reload={load} notify={notify} />}
+    {!canManage && open && <><p className="dim">The bracket appears when the tournament goes live.</p>
       <h3>Players ({people.length})</h3>{people.map((p) => <div key={p.id}>{p.display_name}</div>)}</>}
     {bracket && sides.map(([side, label]) => {
       const ms = Object.values(bracket.matches).filter((m) => m.side === side);
@@ -273,10 +319,12 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
       const rounds = [...new Set(ms.map((m) => m.round))].sort((a, b) => a - b);
       return (<div key={side}><h3>{label}</h3><div className="cols">
         {rounds.map((r) => <div className="col" key={r}><div className="rt">{roundLabel(side, r, rounds.length)}</div><div className="ms">{ms.filter((m) => m.round === r).sort((a, b) => a.position - b.position)
-          .map((m) => <MatchBox key={m.id} m={m} slotName={slotName} owner={isOwner && t.status === "live"} onReport={(a, b) => call({ action: "report", match_id: m.id, score_a: a, score_b: b }, "Score saved.")} />)}</div></div>)}
+          .map((m) => <MatchBox key={m.id} m={m} slotName={slotName} scoring={t.scoring_type} row={rowFor[m.id]} isHost={isHost} canScore={canManage && t.status === "live"}
+            onReport={(p) => call({ action: "report", match_id: m.id, ...p }, "Result saved.")}
+            onDecide={(winner_id, note) => call({ action: "decide", match_id: m.id, winner_id, note }, "Decision saved.")} />)}</div></div>)}
       </div></div>);
     })}
-    {isOwner && bracket && results.length > 0 && <div className="bar">
+    {canManage && bracket && results.length > 0 && <div className="bar">
       {!askUndo ? <button className="ghost" onClick={() => setAskUndo(true)}>Undo last result</button>
         : <><span>Undo the last reported result?</span><button onClick={() => { setAskUndo(false); call({ action: "undo" }, "Last result undone."); }}>Yes, undo</button><button className="ghost" onClick={() => setAskUndo(false)}>Cancel</button></>}
     </div>}
@@ -291,14 +339,42 @@ function roundLabel(side: string, r: number, n: number) {
   return `Round ${r}`;
 }
 
-function MatchBox({ m, slotName, owner, onReport }: { m: Match; slotName: (s: Slot) => string; owner: boolean; onReport: (a: number, b: number) => void }) {
-  const [a, setA] = useState(0), [b, setB] = useState(0);
-  const win = (s: Slot) => s.kind === "entrant" && s.id === m.winnerId ? "w" : "";
+type Report = { games?: GameRow[]; winner_id?: string };
+function MatchBox({ m, slotName, scoring, row, isHost, canScore, onReport, onDecide }: { m: Match; slotName: (s: Slot) => string; scoring: Scoring; row?: R; isHost: boolean; canScore: boolean;
+  onReport: (p: Report) => void; onDecide: (winner: string, note: string) => void }) {
+  const [games, setGames] = useState<GameRow[]>([{ a: 0, b: 0 }]);
+  const [tb, setTb] = useState<GameRow | null>(null);
+  const [note, setNote] = useState("");
+  const ids = [m.a, m.b].map((x) => (x.kind === "entrant" ? x.id : ""));
+  const win = (x: Slot) => x.kind === "entrant" && x.id === m.winnerId ? "w" : "";
+  const awaiting = row?.status === "awaiting_host";
+  const sc = (k: "a" | "b") => m.score?.[k] ?? (awaiting ? row?.[k === "a" ? "score_a" : "score_b"] : "") ?? "";
+  const inp = (v: GameRow, k: "a" | "b", set: (x: GameRow) => void) => <input type="number" min={0} value={v[k]} onChange={(e) => set({ ...v, [k]: +e.target.value })} />;
+  const g0 = games[0]!;
   return (<div className={`m ${m.status} ${m.auto ? "auto" : ""}`}>
-    <div className={`row ${win(m.a)}`}><span>{slotName(m.a)}</span><span>{m.score?.a ?? ""}</span></div>
-    <div className={`row ${win(m.b)}`}><span>{slotName(m.b)}</span><span>{m.score?.b ?? ""}</span></div>
-    {owner && m.status === "ready" && <div className="row"><span className="dim">Bo{m.bestOf}</span>
-      <span><input type="number" min={0} value={a} onChange={(e) => setA(+e.target.value)} /> – <input type="number" min={0} value={b} onChange={(e) => setB(+e.target.value)} /> <button onClick={() => onReport(a, b)}>OK</button></span></div>}
+    <div className={`row ${win(m.a)}`}><span>{slotName(m.a)}</span><span>{sc("a")}</span></div>
+    <div className={`row ${win(m.b)}`}><span>{slotName(m.b)}</span><span>{sc("b")}</span></div>
+    {row?.games?.some((g) => g.tb) && <div className="row"><span className="dim">Tiebreak round played</span></div>}
+    {row?.note && <div className="row"><span className="dim">Host: {row.note}</span></div>}
+    {awaiting && <div className="row"><span className="dim">Awaiting host decision</span></div>}
+    {awaiting && isHost && canScore && <div className="row" style={{ display: "grid" }}>
+      <input type="text" placeholder="Optional note" value={note} onChange={(e) => setNote(e.target.value)} />
+      <div className="bar">{ids.map((id, i) => <button key={id} onClick={() => onDecide(id, note)}>{slotName(i ? m.b : m.a)} wins</button>)}</div></div>}
+    {canScore && m.status === "ready" && !row && <div className="entry">
+      {scoring === "sets" && <>
+        {games.map((g, i) => <div className="gr" key={i}><span className="dim">G{i + 1}</span>{inp(g, "a", (x) => setGames(games.map((y, j) => (j === i ? x : y))))} – {inp(g, "b", (x) => setGames(games.map((y, j) => (j === i ? x : y))))}</div>)}
+        <div className="bar"><span className="dim">Bo{m.bestOf}</span>
+          {games.length < m.bestOf && <button className="ghost" onClick={() => setGames([...games, { a: 0, b: 0 }])}>+ game</button>}
+          {games.length > 1 && <button className="ghost" onClick={() => setGames(games.slice(0, -1))}>−</button>}
+          <button onClick={() => onReport({ games })}>Save</button></div></>}
+      {scoring === "points" && <>
+        <div className="gr">{inp(g0, "a", (x) => setGames([x]))} – {inp(g0, "b", (x) => setGames([x]))}</div>
+        {g0.a === g0.b && (tb
+          ? <div className="gr"><span className="dim">Tiebreak</span>{inp(tb, "a", setTb)} – {inp(tb, "b", setTb)}</div>
+          : <div className="bar"><span className="dim">Level</span><button className="ghost" onClick={() => setTb({ a: 0, b: 0 })}>+ tiebreak round</button></div>)}
+        <div className="bar"><button onClick={() => onReport({ games: [g0, ...(g0.a === g0.b && tb ? [{ ...tb, tb: true }] : [])] })}>Save</button></div></>}
+      {scoring === "winloss" && <div className="bar">{ids.map((id, i) => <button key={id} onClick={() => onReport({ winner_id: id })}>{slotName(i ? m.b : m.a)} wins</button>)}</div>}
+    </div>}
   </div>);
 }
 
@@ -309,7 +385,7 @@ function Tournaments() {
     supabase.from("tournaments").select("id,name,slug,status,games(name)").eq("visibility", "public").neq("status", "draft")
       .order("created_at", { ascending: false }).then(({ data }) => setList(data ?? []));
   }, []);
-  const tabs = [["all", "All"], ["live", "Live"], ["registration", "Open"], ["complete", "Finished"]];
+  const tabs = [["all", "All"], ["live", "Live"], ["registration", "Open"], ["completed", "Finished"]];
   const shown = list.filter((t) => tab === "all" || t.status === tab);
   return (<><h2>Tournaments</h2>
     <div className="bar">{tabs.map(([k, l]) => <button key={k} className={tab === k ? "" : "ghost"} onClick={() => setTab(k!)}>{l}</button>)}</div>
@@ -328,9 +404,15 @@ const MODES: { title: string; items: [string, string, boolean][] }[] = [
   { title: "Player modes", items: [
     ["1v1", "Solo players. Ready to use.", true], ["2v2", "Duo teams.", false], ["3v3", "Trios.", false], ["5v5", "Full squads.", false]] },
   { title: "Series length", items: [["Best of 1, 3, 5 or 7", "Choose one length for the event and a longer one for the finals.", true]] },
+  { title: "Scoring", items: [
+    ["Sets / games", "A list of game scores. Best of 3, 5 or 7 decides the match.", true],
+    ["Points total", "One score decides it. A level match gets one tiebreak round, then the host decides.", true],
+    ["Win / loss only", "Pick the winner. Good for chess and carrom.", true],
+    ["Innings / runs", "Cricket-style scoring.", false], ["Leaderboards", "Points and placements across several games.", false], ["Time-based", "Rankings by fastest time.", false]] },
   { title: "Games", items: [
-    ["Rocket League", "The first event runs here as 1v1.", true], ["EA FC", "1v1 brackets work today.", true],
-    ["Tekken", "1v1 brackets work today.", true], ["More titles", "Any 1v1 game works already; game presets come later.", false]] },
+    ["Rocket League", "Points total. The first event runs here as 1v1.", true], ["EA FC", "Points total.", true], ["Tekken", "Sets / games.", true],
+    ["Table tennis", "Sets / games.", true], ["Badminton", "Sets / games.", true], ["Chess", "Win / loss only.", true],
+    ["Team sports and shooters", "Football, basketball, volleyball, kabaddi, Valorant, CS2 and team Rocket League.", false]] },
 ];
 
 function Modes() {
