@@ -107,3 +107,21 @@ button:not(.ghost){border-radius:0;clip-path:polygon(0 0,calc(100% - 9px) 0,100%
 .champ{padding:28px}.champ b{font:800 clamp(24px,5vw,40px) Oxanium,sans-serif;text-transform:uppercase;text-shadow:0 0 30px #eba43d77}
 footer{border-top:1px solid var(--line);margin-top:30px}
 @media(max-width:600px){main{padding:12px}.nav a{padding:7px 16px}.hero{padding:44px 16px 40px}}
+
+/* ===== v3: ticker fix, sticky footer, categories, transitions ===== */
+.ticker .tl{position:relative;z-index:2}.ticker .tw{flex:1;min-width:0;overflow:hidden}.ticker .track{width:max-content;padding-right:44px}
+#root{min-height:100vh;display:flex;flex-direction:column}main{flex:1;width:100%}
+footer.foot{flex-direction:column;gap:10px;width:100%;padding:28px 16px}
+.foot .pb{display:flex;gap:8px;align-items:center}.foot .flinks{display:flex;gap:22px;flex-wrap:wrap;justify-content:center}
+.foot .flinks a{color:var(--dim);text-decoration:none;font:600 13px Oxanium,sans-serif;letter-spacing:.06em}.foot .flinks a:hover{color:var(--acc)}.small{font-size:12px}
+.eyebrow{display:inline-block;margin:0 0 14px;padding:4px 14px;border:1px solid var(--acc);color:var(--acc);font:700 12px Oxanium,sans-serif;letter-spacing:.2em;text-transform:uppercase;clip-path:polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%)}
+.slogan{margin:-6px 0 14px;color:var(--acc);font:700 13px Oxanium,sans-serif;letter-spacing:.16em;text-transform:uppercase}
+.sites{margin-top:14px}a.site{text-decoration:none;color:var(--fg);display:block}a.site:hover{border-color:var(--acc);transform:translateY(-2px)}
+.tile.cat{cursor:pointer;user-select:none}.tile.cat.open{border-color:var(--acc);background:linear-gradient(160deg,#1b2d57,var(--card))}
+.tile.cat.open::after{content:"▾";position:absolute;right:16px;bottom:12px;color:var(--acc)}.tile{position:relative}
+.pop{margin-top:12px;padding:14px;border:1px solid var(--line);border-left:3px solid var(--acc);background:#0b152e99}
+a,button,.tile,.card,.card3,.m,.row,.nav a,.pill,input,select,textarea,summary{transition:background-color .2s ease,color .2s ease,border-color .2s ease,opacity .2s ease,transform .2s ease,box-shadow .2s ease}
+button:active,.tile:active{transform:scale(.98)}button:hover:not(.ghost){transform:translateY(-1px)}
+@keyframes fadein{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.page{animation:fadein .28s ease both}.cols,.sch,.pop,.qr{animation:fadein .25s ease both}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
