@@ -1,8 +1,12 @@
-# Supabase Free pauses projects after ~7 quiet days. This pings the database every 3 days.
 name: Keep Supabase awake
-on: { schedule: [{ cron: "0 6 */3 * *" }], workflow_dispatch: {} }
+on:
+  schedule:
+    - cron: "0 6 */3 * *"
+  workflow_dispatch:
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - run: curl -fsS "${{ vars.SUPABASE_URL }}/rest/v1/games?select=id&limit=1" -H "apikey: ${{ vars.SUPABASE_ANON_KEY }}"
+      - name: Ping Supabase
+        run: |
+          curl -fsS "${{ vars.SUPABASE_URL }}/rest/v1/games?select=id&limit=1" -H "apikey: ${{ vars.SUPABASE_ANON_KEY }}"
