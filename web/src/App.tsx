@@ -148,16 +148,26 @@ function OrgPage({ slug }: { slug: string }) {
 function Home({ userId }: { userId?: string }) {
   const [pub, setPub] = useState<L[]>([]);
   const [mine, setMine] = useState<L[]>([]);
+  const [games, setGames] = useState<{ id: number; slug: string; name: string; icon: string | null; scoring_type: Scoring }[]>([]);
   const canCreate = !!userId;
   const cols = "id,name,slug,status,poster_url";
   useEffect(() => {
+    supabase.from("games").select("id,slug,name,icon,scoring_type").order("id").then(({ data }) => setGames((data ?? []) as any));
     supabase.from("tournaments").select(cols).eq("visibility", "public").order("created_at", { ascending: false }).then(({ data }) => setPub(data ?? []));
     if (!userId) { setMine([]); return; }
     supabase.from("tournaments").select(cols).eq("owner_id", userId).order("created_at", { ascending: false }).then(({ data }) => setMine(data ?? []));
   }, [userId]);
   const row = (t: L) => <TCard key={t.id} t={t} />;
+  const live = pub.filter((t) => t.status === "live");
   return (<>
-    <section className="hero"><h1>Run your tournament.</h1><p>Live brackets for esports and sports, shareable with one link.</p>{canCreate ? <a href="#/new"><button>+ New tournament</button></a> : <button onClick={() => oauth("google")}>Sign in to create a tournament</button>}</section>
+    <section className="hero"><div className="speed" aria-hidden="true" /><div className="hin">
+      <img className="wing" src={`${import.meta.env.BASE_URL}pace-wing.png`} alt="" />
+      <h1>Every match.<br /><em>Every bracket.</em><br />One link.</h1>
+      <p>Run esports and sports tournaments with live brackets, instant scores and a QR code for the big screen.</p>
+      <div className="bar" style={{ justifyContent: "center" }}>
+        {canCreate ? <a href="#/new"><button>+ New tournament</button></a> : <button onClick={() => oauth("google")}>Sign in to create</button>}
+        <a href="#/tournaments"><button className="ghost">Watch live</button></a></div></div></section>
+    {live.length > 0 && <div className="ticker"><span className="tl">● LIVE</span><div className="track">{[...live, ...live].map((t, i) => <a key={i} href={`#/t/${t.slug}`}>{t.name}</a>)}</div></div>}
     {mine.length > 0 && <><h2>My tournaments</h2><div className="grid">{mine.map(row)}</div></>}
     <h2>Public tournaments</h2>
     {pub.length === 0 && <p className="dim">No public tournaments yet.</p>}
@@ -165,8 +175,9 @@ function Home({ userId }: { userId?: string }) {
     <section><h2>How it works</h2><div className="grid3">
       {[["1 · Create", "Pick the game, format and series length."], ["2 · Register", "Add players yourself or let them sign up."], ["3 · Play live", "Report scores and winners advance automatically."]]
         .map(([a, b]) => <div className="card3" key={a}><b>{a}</b><p>{b}</p></div>)}</div></section>
-    <section><h2>Games</h2><div className="chips">{["Rocket League", "EA FC", "Tekken"].map((g) => <span key={g}>{g}</span>)}</div>
-      <p className="dim">See everything Slipstream supports on the <a href="#/modes">Modes</a> page.</p></section>
+    <section><h2>Pick your game</h2><div className="tiles">{games.map((g) =>
+      <a key={g.id} className="tile" href={`#/new?game=${g.slug}`}><span className="ic">{g.icon}</span><b>{g.name}</b><span className="dim">{SCORING_LABEL[g.scoring_type]}</span></a>)}</div>
+      <p className="dim">Tap a game to start a tournament. See every format on the <a href="#/modes">Modes</a> page.</p></section>
   </>);
 }
 
@@ -455,11 +466,13 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
       const ms = Object.values(bracket.matches).filter((m) => m.side === side);
       if (!ms.length) return null;
       const rounds = [...new Set(ms.map((m) => m.round))].sort((a, b) => a - b);
+      const cnt = (rr: number) => ms.filter((m) => m.round === rr).length;
+      const linkOf = (ri: number) => ri >= rounds.length - 1 || side === "GF" || side === "T" ? "nolink" : cnt(rounds[ri + 1]!) === cnt(rounds[ri]!) ? "same" : "pair";
       return (<div key={side}><h3>{label}</h3><div className="cols">
-        {rounds.map((r) => <div className="col" key={r}><div className="rt">{roundLabel(side, r, rounds.length)}</div><div className="ms">{ms.filter((m) => m.round === r).sort((a, b) => a.position - b.position)
-          .map((m) => <MatchBox key={m.id} state={matchState(m, rowFor[m.id], t.status === "live")} hit={isHit(m)} fade={!!q && !isHit(m)} m={m} slotName={slotName} scoring={t.scoring_type} row={rowFor[m.id]} isHost={isHost} canScore={canManage && t.status === "live"}
+        {rounds.map((r, ri) => <div className={`col ${linkOf(ri)} ${ri > 0 && linkOf(ri - 1) !== "nolink" ? "prev" : ""}`} key={r}><div className="rt">{roundLabel(side, r, rounds.length)}</div><div className="ms">{ms.filter((m) => m.round === r).sort((a, b) => a.position - b.position)
+          .map((m, mi) => <div key={m.id} className={`slot ${mi % 2 ? "even" : "odd"}`}><MatchBox state={matchState(m, rowFor[m.id], t.status === "live")} hit={isHit(m)} fade={!!q && !isHit(m)} m={m} slotName={slotName} scoring={t.scoring_type} row={rowFor[m.id]} isHost={isHost} canScore={canManage && t.status === "live"}
             onReport={(p) => call({ action: "report", match_id: m.id, ...p }, "Result saved.")}
-            onDecide={(winner_id, note) => call({ action: "decide", match_id: m.id, winner_id, note }, "Decision saved.")} />)}</div></div>)}
+            onDecide={(winner_id, note) => call({ action: "decide", match_id: m.id, winner_id, note }, "Decision saved.")} /></div>)}</div></div>)}
       </div></div>);
     })}
     {canManage && bracket && results.length > 0 && <div className="bar">
