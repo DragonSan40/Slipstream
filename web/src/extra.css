@@ -49,3 +49,16 @@ section{margin-top:28px}.about{max-width:720px;margin:0 auto}.about p{color:#c9d
 .gr{display:flex;gap:6px;align-items:center;padding:4px 12px}.entry{border-top:1px solid var(--line);padding:6px 0}.entry .bar{padding:0 12px;margin:4px 0}
 .poster{display:block;width:100%;max-height:380px;object-fit:cover;border-radius:14px;margin:0 0 14px;border:1px solid var(--line)}
 .thumb{width:48px;height:48px;object-fit:cover;border-radius:8px;flex:none}.cardl{display:flex;align-items:center;gap:12px;min-width:0}
+.tabs{display:flex;gap:6px;margin:14px 0 4px;position:sticky;top:0;z-index:5;padding:6px 0;background:linear-gradient(var(--bg) 70%,transparent)}
+.pill{font-size:11px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);color:var(--dim);text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+.st-live{color:var(--ok);border-color:var(--ok)}.st-completed{color:var(--acc);border-color:var(--acc)}.st-awaiting-host-decision{color:#ff9f6b;border-color:#ff9f6b}.st-bye{opacity:.7}
+.mh{display:flex;justify-content:flex-end;padding:6px 10px 0}
+.m.hit,.sch.hit{border-color:var(--acc);box-shadow:0 0 0 2px #eba43d55}.m.fade{opacity:.25}
+.sch{display:grid;grid-template-columns:110px 1fr auto auto;gap:10px;align-items:center;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px;margin:6px 0}
+.sch .vs{min-width:0}
+.scroll{max-height:380px;overflow-y:auto;padding-right:4px}.pl.first{border-color:var(--acc)}
+.hint{font-size:12px;margin:0 0 6px}
+.qr{display:flex;gap:16px;align-items:center;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:8px 0}.qr img{width:180px;height:180px;border-radius:8px;background:#fff}
+.qrfull{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px}.qrfull img{width:min(80vw,70vh);border-radius:12px;background:#fff}
+.cols{scroll-snap-type:x proximity}.col{scroll-snap-align:start}
+@media(max-width:600px){.col{min-width:82vw}.sch{grid-template-columns:1fr auto}.sch .dim{grid-column:1/-1}.tabs button{flex:1}}
