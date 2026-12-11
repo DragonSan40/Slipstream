@@ -18,6 +18,18 @@ type Notify = (text: string, kind?: "ok" | "err") => void;
 const oauth = (provider: "google" | "discord") =>
   supabase.auth.signInWithOAuth({ provider, options: { redirectTo: location.origin + location.pathname } });
 
+const SLOGAN = "Not just another bracket system.";
+const SITES = [
+  { name: "PaceCorp", domain: "pacecorp.in", url: "https://pacecorp.in", note: "The studio behind it all." },
+  { name: "Night Race", domain: "nightrace.pacecorp.in", url: "https://nightrace.pacecorp.in", note: "A music player for late-night drives." },
+  { name: "Void", domain: "void.pacecorp.in", url: "https://void.pacecorp.in", note: "A quiet space for sleep, focus and meditation." },
+];
+const CATS = [
+  { id: "video", name: "Video games", icon: "🎮", blurb: "Esports and console", slugs: ["rocket-league", "ea-fc", "tekken"] },
+  { id: "racket", name: "Racket sports", icon: "🏸", blurb: "Table tennis, badminton", slugs: ["table-tennis", "badminton"] },
+  { id: "mind", name: "Board & mind games", icon: "♟️", blurb: "Chess and more", slugs: ["chess"] },
+];
+
 function useHash() {
   const [h, setH] = useState(location.hash);
   useEffect(() => { const f = () => setH(location.hash); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
@@ -51,7 +63,7 @@ export default function App() {
           <a key={h} href={h} className={(hash || "#/") === h ? "on" : ""}>{l}</a>)}
         <a href="#/new" className={hash.split("?")[0] === "#/new" ? "on" : ""}>+ Create</a>
       </nav>
-      <main>
+      <main key={hash.split("?")[0]} className="page">
         {note && <div className={`note ${note.kind}`}><span>{note.text}</span><button className="ghost" onClick={() => setNote(null)}>×</button></div>}
         {slug ? <Tournament slug={slug} userId={userId} notify={notify} />
           : hash.split("?")[0] === "#/new" ? <NewTournament userId={userId} notify={notify} />
@@ -61,7 +73,11 @@ export default function App() {
           : hash === "#/about" ? <About />
           : <Home userId={userId} />}
       </main>
-      <footer><span>Powered by</span><img src={`${import.meta.env.BASE_URL}pacecorp-logo.png`} alt="" /><b>PaceCorp</b></footer>
+      <footer className="foot">
+        <div className="pb"><span>Powered by</span><img src={`${import.meta.env.BASE_URL}pacecorp-logo.png`} alt="" /><b>PaceCorp</b></div>
+        <nav className="flinks">{SITES.map((x) => <a key={x.url} href={x.url} target="_blank" rel="noreferrer">{x.domain}</a>)}</nav>
+        <span className="dim small">{SLOGAN}</span>
+      </footer>
     </>
   );
 }
@@ -149,6 +165,7 @@ function Home({ userId }: { userId?: string }) {
   const [pub, setPub] = useState<L[]>([]);
   const [mine, setMine] = useState<L[]>([]);
   const [games, setGames] = useState<{ id: number; slug: string; name: string; icon: string | null; scoring_type: Scoring }[]>([]);
+  const [openCat, setOpenCat] = useState<string | null>(null);
   const canCreate = !!userId;
   const cols = "id,name,slug,status,poster_url";
   useEffect(() => {
@@ -159,15 +176,25 @@ function Home({ userId }: { userId?: string }) {
   }, [userId]);
   const row = (t: L) => <TCard key={t.id} t={t} />;
   const live = pub.filter((t) => t.status === "live");
+  const known = new Set(CATS.flatMap((c) => c.slugs));
+  const rest = games.filter((g) => !known.has(g.slug));
+  const cats = [...CATS.map((c) => ({ ...c, list: games.filter((g) => c.slugs.includes(g.slug)) })),
+    ...(rest.length ? [{ id: "more", name: "More games", icon: "✨", blurb: "Everything else", slugs: [], list: rest }] : [])].filter((c) => c.list.length);
+  const open = cats.find((c) => c.id === openCat);
   return (<>
     <section className="hero"><div className="speed" aria-hidden="true" /><div className="hin">
       <img className="wing" src={`${import.meta.env.BASE_URL}pace-wing.png`} alt="" />
+      <p className="eyebrow">{SLOGAN}</p>
       <h1>Every match.<br /><em>Every bracket.</em><br />One link.</h1>
       <p>Run esports and sports tournaments with live brackets, instant scores and a QR code for the big screen.</p>
       <div className="bar" style={{ justifyContent: "center" }}>
         {canCreate ? <a href="#/new"><button>+ New tournament</button></a> : <button onClick={() => oauth("google")}>Sign in to create</button>}
         <a href="#/tournaments"><button className="ghost">Watch live</button></a></div></div></section>
-    {live.length > 0 && <div className="ticker"><span className="tl">● LIVE</span><div className="track">{[...live, ...live].map((t, i) => <a key={i} href={`#/t/${t.slug}`}>{t.name}</a>)}</div></div>}
+    {live.length > 0 && (() => {
+      const base = Array.from({ length: Math.ceil(8 / live.length) }, () => live).flat();
+      return <div className="ticker"><span className="tl">● LIVE</span><div className="tw"><div className="track">
+        {[...base, ...base].map((t, i) => <a key={i} href={`#/t/${t.slug}`}>{t.name}</a>)}</div></div></div>;
+    })()}
     {mine.length > 0 && <><h2>My tournaments</h2><div className="grid">{mine.map(row)}</div></>}
     <h2>Public tournaments</h2>
     {pub.length === 0 && <p className="dim">No public tournaments yet.</p>}
@@ -175,9 +202,13 @@ function Home({ userId }: { userId?: string }) {
     <section><h2>How it works</h2><div className="grid3">
       {[["1 · Create", "Pick the game, format and series length."], ["2 · Register", "Add players yourself or let them sign up."], ["3 · Play live", "Report scores and winners advance automatically."]]
         .map(([a, b]) => <div className="card3" key={a}><b>{a}</b><p>{b}</p></div>)}</div></section>
-    <section><h2>Pick your game</h2><div className="tiles">{games.map((g) =>
-      <a key={g.id} className="tile" href={`#/new?game=${g.slug}`}><span className="ic">{g.icon}</span><b>{g.name}</b><span className="dim">{SCORING_LABEL[g.scoring_type]}</span></a>)}</div>
-      <p className="dim">Tap a game to start a tournament. See every format on the <a href="#/modes">Modes</a> page.</p></section>
+    <section><h2>Pick your game</h2>
+      <div className="tiles">{cats.map((c) => <div key={c.id} role="button" tabIndex={0} className={`tile cat ${openCat === c.id ? "open" : ""}`}
+        onClick={() => setOpenCat(openCat === c.id ? null : c.id)} onKeyDown={(e) => e.key === "Enter" && setOpenCat(openCat === c.id ? null : c.id)}>
+        <span className="ic">{c.icon}</span><b>{c.name}</b><span className="dim">{c.blurb} · {c.list.length} {c.list.length === 1 ? "game" : "games"}</span></div>)}</div>
+      {open && <div className="pop" key={open.id}><div className="tiles">{open.list.map((g) =>
+        <a key={g.id} className="tile" href={`#/new?game=${g.slug}`}><span className="ic">{g.icon}</span><b>{g.name}</b><span className="dim">{SCORING_LABEL[g.scoring_type]}</span></a>)}</div></div>}
+      <p className="dim">Pick a category, then a game to start a tournament. See every format on the <a href="#/modes">Modes</a> page.</p></section>
   </>);
 }
 
@@ -580,12 +611,16 @@ function Modes() {
 
 function About() {
   return (<div className="about">
-    <h2>About Slipstream</h2>
+    <h2>About Slipstream</h2><p className="slogan">{SLOGAN}</p>
     <p>Slipstream is a fast, clean bracket platform for esports and real-world sports. Create a tournament, add players, report scores, and share one live link. Winners advance on their own.</p>
     <h3>Today</h3>
     <p>Single and double elimination brackets, best-of series, player registration, bulk player import, seeding, live updates and a full undo for score mistakes. The first event is a 1v1 Rocket League tournament.</p>
     <h3>Next</h3>
     <p>Team modes (2v2, 3v3, 5v5), leagues and group stages, custom rules, and later a live hub for scores and fixtures across sports and esports. These are plans, not promises of a date.</p>
-    <div className="powered"><img src={`${import.meta.env.BASE_URL}pacecorp-logo.png`} alt="" /><span>Slipstream is built and run by <b>PaceCorp</b>, the team behind NightRace.</span></div>
+    <div className="powered"><img src={`${import.meta.env.BASE_URL}pacecorp-logo.png`} alt="" /><div>
+      <p style={{ margin: 0 }}><b>SlipStream</b>, a PACE Corp. entity. PACE Corporation is an independent studio from India. We build things for the mechanically obsessed: tools, sites and, soon, illustrated posters of cars, warships, jets and tech. Everything we make follows one rule: built like a blueprint, framed like art.</p>
+      <p>Also from PACE: <a href={SITES[1]!.url} target="_blank" rel="noreferrer">Night Race</a>, a music player for late-night drives, and <a href={SITES[2]!.url} target="_blank" rel="noreferrer">Void</a>, a quiet space for sleep, focus and meditation.</p>
+      <p style={{ marginBottom: 0 }}>Explore more from PACE at <a href={SITES[0]!.url} target="_blank" rel="noreferrer">pacecorp.in</a>.</p></div></div>
+    <div className="grid3 sites">{SITES.map((x) => <a key={x.url} className="card3 site" href={x.url} target="_blank" rel="noreferrer"><b>{x.name}</b><p>{x.note}</p><span className="dim">{x.domain} ↗</span></a>)}</div>
   </div>);
 }
