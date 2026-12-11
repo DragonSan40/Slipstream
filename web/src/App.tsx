@@ -7,12 +7,13 @@ import "./extra.css";
 type Scoring = "sets" | "points" | "winloss";
 type GameRow = { a: number; b: number; tb?: boolean };
 type T = { id: string; owner_id: string; name: string; slug: string; status: string; format: "single" | "double";
-  best_of: number; finals_best_of: number; third_place: boolean; grand_final_reset: boolean; scoring_type: Scoring };
+  best_of: number; finals_best_of: number; third_place: boolean; grand_final_reset: boolean; scoring_type: Scoring;
+  visibility: string; poster_url: string | null; org_id: string | null };
 type P = { id: string; user_id: string | null; display_name: string; seed: number | null; status: string };
 type R = { seq: number; match_id: string; winner_id: string | null; score_a: number | null; score_b: number | null;
   games: GameRow[] | null; status: "final" | "awaiting_host"; note: string | null };
 type Admin = { user_id: string; name: string };
-type L = { id: string; name: string; slug: string; status: string };
+type L = { id: string; name: string; slug: string; status: string; poster_url?: string | null };
 type Notify = (text: string, kind?: "ok" | "err") => void;
 const oauth = (provider: "google" | "discord") =>
   supabase.auth.signInWithOAuth({ provider, options: { redirectTo: location.origin + location.pathname } });
@@ -54,6 +55,7 @@ export default function App() {
         {note && <div className={`note ${note.kind}`}><span>{note.text}</span><button className="ghost" onClick={() => setNote(null)}>×</button></div>}
         {slug ? <Tournament slug={slug} userId={userId} notify={notify} />
           : hash === "#/new" ? <NewTournament userId={userId} notify={notify} />
+          : hash.startsWith("#/org/") ? <OrgPage slug={hash.slice(6)} />
           : hash === "#/tournaments" ? <Tournaments />
           : hash === "#/modes" ? <Modes />
           : hash === "#/about" ? <About />
@@ -64,17 +66,48 @@ export default function App() {
   );
 }
 
+async function uploadPoster(uid: string, file: File): Promise<string | { error: string }> {
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) return { error: "The poster must be a JPG, PNG or WebP image." };
+  if (file.size > 2 * 1024 * 1024) return { error: "The poster must be under 2 MB." };
+  const path = `${uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${file.type.split("/")[1]}`;
+  const { error } = await supabase.storage.from("posters").upload(path, file, { contentType: file.type });
+  if (error) return { error: error.message };
+  return supabase.storage.from("posters").getPublicUrl(path).data.publicUrl;
+}
+
+function TCard({ t }: { t: L }) {
+  return <a className="card" href={`#/t/${t.slug}`}><span className="cardl">{t.poster_url && <img className="thumb" src={t.poster_url} alt="" />}<b>{t.name}</b></span><span className={`badge ${t.status}`}>{t.status}</span></a>;
+}
+
+function OrgPage({ slug }: { slug: string }) {
+  const [org, setOrg] = useState<{ id: string; name: string } | null | undefined>(undefined);
+  const [list, setList] = useState<L[]>([]);
+  useEffect(() => {
+    supabase.from("organizations").select("id,name").eq("slug", slug).maybeSingle().then(async ({ data }) => {
+      setOrg(data);
+      if (data) {
+        const r = await supabase.from("tournaments").select("id,name,slug,status,poster_url").eq("org_id", data.id).eq("visibility", "public").neq("status", "draft").order("created_at", { ascending: false });
+        setList(r.data ?? []);
+      }
+    });
+  }, [slug]);
+  if (org === undefined) return <p className="dim">Loading…</p>;
+  if (!org) return <p>Organisation not found.</p>;
+  return (<><h2>{org.name}</h2><p className="dim">Tournaments hosted by this organisation.</p>
+    {list.length === 0 && <p className="dim">Nothing public yet.</p>}<div className="grid">{list.map((t) => <TCard key={t.id} t={t} />)}</div></>);
+}
+
 function Home({ userId }: { userId?: string }) {
   const [pub, setPub] = useState<L[]>([]);
   const [mine, setMine] = useState<L[]>([]);
   const canCreate = !!userId;
-  const cols = "id,name,slug,status";
+  const cols = "id,name,slug,status,poster_url";
   useEffect(() => {
     supabase.from("tournaments").select(cols).eq("visibility", "public").order("created_at", { ascending: false }).then(({ data }) => setPub(data ?? []));
     if (!userId) { setMine([]); return; }
     supabase.from("tournaments").select(cols).eq("owner_id", userId).order("created_at", { ascending: false }).then(({ data }) => setMine(data ?? []));
   }, [userId]);
-  const row = (t: L) => <a key={t.id} className="card" href={`#/t/${t.slug}`}><b>{t.name}</b><span className={`badge ${t.status}`}>{t.status}</span></a>;
+  const row = (t: L) => <TCard key={t.id} t={t} />;
   return (<>
     <section className="hero"><h1>Run your tournament.</h1><p>Live brackets for esports and sports, shareable with one link.</p>{canCreate ? <a href="#/new"><button>+ New tournament</button></a> : <button onClick={() => oauth("google")}>Sign in to create a tournament</button>}</section>
     {mine.length > 0 && <><h2>My tournaments</h2><div className="grid">{mine.map(row)}</div></>}
@@ -94,7 +127,10 @@ const SCORING_LABEL: Record<Scoring, string> = { sets: "Sets / games", points: "
 
 function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) {
   const [games, setGames] = useState<G[]>([]);
-  const [f, setF] = useState({ name: "", game_id: 0, format: "single", best_of: 3, finals_best_of: 5, third_place: false, grand_final_reset: true });
+  const [orgs, setOrgs] = useState<{ id: string; name: string }[]>([]);
+  const [poster, setPoster] = useState<File | null>(null);
+  const [newOrg, setNewOrg] = useState("");
+  const [f, setF] = useState({ visibility: "public", org_id: "", name: "", game_id: 0, format: "single", best_of: 3, finals_best_of: 5, third_place: false, grand_final_reset: true });
   const game = games.find((g) => g.id === f.game_id);
   const sets = (game?.scoring_type ?? "sets") === "sets";
   const pick = (id: number, list = games) => {
@@ -102,14 +138,24 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
     setF((x) => ({ ...x, game_id: id, best_of: g?.default_best_of ?? 3, finals_best_of: (g?.default_best_of ?? 3) + (g?.scoring_type === "sets" ? 2 : 0) }));
   };
   useEffect(() => { supabase.from("games").select("id,name,icon,scoring_type,default_best_of").order("id").then(({ data }) => { const d = (data ?? []) as G[]; setGames(d); if (d[0]) pick(d[0].id, d); }); }, []);
+  useEffect(() => { if (userId) supabase.from("organizations").select("id,name").eq("owner_id", userId).order("created_at").then(({ data }) => setOrgs(data ?? [])); }, [userId]);
   if (!userId) return (<><h2>New tournament</h2><p>Sign in to create a tournament.</p>
     <div className="bar"><button onClick={() => oauth("google")}>Sign in with Google</button><button className="ghost" onClick={() => oauth("discord")}>Discord</button></div></>);
+  const createOrg = async () => {
+    const n = newOrg.trim(); if (!n) return;
+    const slug = n.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Math.random().toString(36).slice(2, 6);
+    const { data, error } = await supabase.from("organizations").insert({ owner_id: userId, name: n, slug }).select("id,name").single();
+    if (error || !data) return notify(error?.message ?? "Could not create the organisation.", "err");
+    setOrgs([...orgs, data]); set("org_id", data.id); setNewOrg(""); notify("Organisation created.");
+  };
   const submit = async () => {
     const name = f.name.trim();
     if (!name) return notify("Give the tournament a name.", "err");
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Math.random().toString(36).slice(2, 6);
+    let poster_url: string | null = null;
+    if (poster) { const up = await uploadPoster(userId, poster); if (typeof up !== "string") return notify(up.error, "err"); poster_url = up; }
     const { error } = await supabase.from("tournaments").insert({
-      owner_id: userId, name, slug, game_id: f.game_id || null, format: f.format, scoring_type: game?.scoring_type ?? "sets",
+      visibility: f.visibility, org_id: f.org_id || null, poster_url, owner_id: userId, name, slug, game_id: f.game_id || null, format: f.format, scoring_type: game?.scoring_type ?? "sets",
       best_of: sets ? f.best_of : 1, finals_best_of: sets ? f.finals_best_of : 1, third_place: f.third_place, grand_final_reset: f.grand_final_reset });
     if (error) return notify(error.message, "err");
     location.hash = `#/t/${slug}`;
@@ -118,6 +164,12 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
   const bo = (k: "best_of" | "finals_best_of") => <select value={f[k]} onChange={(e) => set(k, +e.target.value)}>{[1, 3, 5, 7].map((n) => <option key={n} value={n}>Best of {n}</option>)}</select>;
   return (<><h2>New tournament</h2><form className="f" onSubmit={(e) => { e.preventDefault(); submit(); }}>
     <label>Name<input type="text" value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
+    <label>Host as<select value={f.org_id} onChange={(e) => set("org_id", e.target.value)}><option value="">Myself</option>{orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+    <div className="bar"><input type="text" placeholder="New organisation (club, college, company)" value={newOrg} onChange={(e) => setNewOrg(e.target.value)} /><button type="button" className="ghost" onClick={createOrg}>Create organisation</button></div>
+    <label>Visibility<select value={f.visibility} onChange={(e) => set("visibility", e.target.value)}>
+      <option value="public">Public: listed for everyone</option><option value="unlisted">Unlisted: only people with the link</option><option value="private">Private: only you and your admins</option></select></label>
+    <label>Event poster (optional, JPG/PNG/WebP, up to 2 MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setPoster(e.target.files?.[0] ?? null)} /></label>
+    {poster && <img className="poster" src={URL.createObjectURL(poster)} alt="" />}
     <label>Game<select value={f.game_id} onChange={(e) => pick(+e.target.value)}>{games.map((g) => <option key={g.id} value={g.id}>{g.icon} {g.name}</option>)}</select></label>
     {game && <p className="dim" style={{ margin: 0 }}>Scoring: {SCORING_LABEL[game.scoring_type]}</p>}
     <label>Format<select value={f.format} onChange={(e) => set("format", e.target.value)}><option value="single">Single elimination</option><option value="double">Double elimination</option></select></label>
@@ -210,6 +262,13 @@ function Manage({ t, people, admins, isHost, hasResults, reload, notify }: { t: 
       {isHost && (ask !== "cancel" ? <button className="ghost" onClick={() => setAsk("cancel")}>Cancel tournament…</button>
         : <><span>Cancel for everyone?</span><button onClick={() => go("cancelled", "Tournament cancelled.")}>Yes, cancel</button><button className="ghost" onClick={() => setAsk("")}>No</button></>)}
     </div>
+    {isHost && <><h3>Settings</h3><div className="bar">
+      <label className="dim">Visibility <select value={t.visibility} onChange={async (e) => { if (!fail((await supabase.from("tournaments").update({ visibility: e.target.value }).eq("id", t.id)).error)) { notify("Visibility updated."); await reload(); } }}>
+        <option value="public">Public</option><option value="unlisted">Unlisted</option><option value="private">Private</option></select></label>
+      <label className="file ghost">Change poster<input type="file" hidden accept="image/jpeg,image/png,image/webp" onChange={async (e) => {
+        const file = e.target.files?.[0]; e.target.value = ""; if (!file) return;
+        const up = await uploadPoster(t.owner_id, file); if (typeof up !== "string") return notify(up.error, "err");
+        if (!fail((await supabase.from("tournaments").update({ poster_url: up }).eq("id", t.id)).error)) { notify("Poster updated."); await reload(); } }} /></label></div></>}
     {isHost && <><h3>Admins</h3>
       <p className="dim">Admins can score matches, manage players and seeds, and start the bracket. Only you can decide ties, edit settings or cancel.</p>
       {admins.map((a) => <div className="pl" key={a.user_id}><span className="grow">{a.name}</span><button className="ghost" onClick={() => removeAdmin(a.user_id)}>✕</button></div>)}
@@ -223,6 +282,7 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
   const [people, setPeople] = useState<P[]>([]);
   const [results, setResults] = useState<R[]>([]);
   const [admins, setAdmins] = useState<Admin[]>([]);
+  const [org, setOrg] = useState<{ name: string; slug: string } | null>(null);
   const [missing, setMissing] = useState(false);
   const [askUndo, setAskUndo] = useState(false);
   const [regName, setRegName] = useState<string | null>(null);
@@ -231,6 +291,7 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
     const { data: tt } = await supabase.from("tournaments").select("*").eq("slug", slug).maybeSingle();
     if (!tt) { setMissing(true); return; }
     setT(tt);
+    if (tt.org_id) { const { data: o } = await supabase.from("organizations").select("name,slug").eq("id", tt.org_id).maybeSingle(); setOrg(o); } else setOrg(null);
     const [p, r, a] = await Promise.all([
       supabase.from("participants").select("id,user_id,display_name,seed,status").eq("tournament_id", tt.id).order("seed"),
       supabase.from("match_results").select("*").eq("tournament_id", tt.id).order("seq"),
@@ -293,7 +354,9 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
   const sides = [["W", "Winners"], ["L", "Losers"], ["GF", "Grand final"], ["T", "Third place"]] as const;
 
   return (<>
-    <h2>{t.name} <span className="dim" style={{ fontSize: 14 }}>· {t.status} · {t.format === "single" ? "Single" : "Double"} elimination · {SCORING_LABEL[t.scoring_type]}</span></h2>
+    {t.poster_url && <img className="poster" src={t.poster_url} alt="" />}
+    <h2>{t.name} <span className="dim" style={{ fontSize: 14 }}>· {t.status}{t.visibility !== "public" ? ` · ${t.visibility}` : ""} · {t.format === "single" ? "Single" : "Double"} elimination · {SCORING_LABEL[t.scoring_type]}</span></h2>
+    {org && <p className="dim">Hosted by <a href={`#/org/${org.slug}`}>{org.name}</a></p>}
     {t.status === "cancelled" && <p className="note err">This tournament was cancelled.</p>}
     {champ && <div className="champ"><span>🏆 Champion</span><b>{names[champ]}</b></div>}
     {t.status === "registration" && !registered && (userId
@@ -376,7 +439,7 @@ function Tournaments() {
   const [list, setList] = useState<any[]>([]);
   const [tab, setTab] = useState("all");
   useEffect(() => {
-    supabase.from("tournaments").select("id,name,slug,status,games(name)").eq("visibility", "public").neq("status", "draft")
+    supabase.from("tournaments").select("id,name,slug,status,poster_url,games(name),organizations(name)").eq("visibility", "public").neq("status", "draft")
       .order("created_at", { ascending: false }).then(({ data }) => setList(data ?? []));
   }, []);
   const tabs = [["all", "All"], ["live", "Live"], ["registration", "Open"], ["completed", "Finished"]];
@@ -385,7 +448,7 @@ function Tournaments() {
     <div className="bar">{tabs.map(([k, l]) => <button key={k} className={tab === k ? "" : "ghost"} onClick={() => setTab(k!)}>{l}</button>)}</div>
     {shown.length === 0 && <p className="dim">Nothing here yet.</p>}
     <div className="grid">{shown.map((t) => <a key={t.id} className="card" href={`#/t/${t.slug}`}>
-      <span><b>{t.name}</b><br /><span className="dim">{t.games?.name ?? ""}</span></span><span className={`badge ${t.status}`}>{t.status}</span></a>)}</div></>);
+      <span className="cardl">{t.poster_url && <img className="thumb" src={t.poster_url} alt="" />}<span><b>{t.name}</b><br /><span className="dim">{t.games?.name ?? ""}{t.organizations?.name ? ` · ${t.organizations.name}` : ""}</span></span></span><span className={`badge ${t.status}`}>{t.status}</span></a>)}</div></>);
 }
 
 const MODES: { title: string; items: [string, string, boolean][] }[] = [
