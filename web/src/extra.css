@@ -125,3 +125,9 @@ button:active,.tile:active{transform:scale(.98)}button:hover:not(.ghost){transfo
 @keyframes fadein{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .page{animation:fadein .28s ease both}.cols,.sch,.pop,.qr{animation:fadein .25s ease both}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* ===== v4: alignment fixes ===== */
+.top,.nav{width:100%}.nav{justify-content:center}
+.hero .wing{display:block;margin:0 auto 16px}.hero h1+.eyebrow{margin:6px 0 18px}
+.row.wo{flex-wrap:wrap}.row.wo span:last-child{display:flex;gap:6px;flex-wrap:wrap;background:none;padding:0;min-width:0}
+.danger{margin-top:40px;padding-top:6px;border-top:1px solid #ff6b6b55}.danger h3{color:#ff8a8a}
