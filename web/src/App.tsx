@@ -18,7 +18,7 @@ type Notify = (text: string, kind?: "ok" | "err") => void;
 const oauth = (provider: "google" | "discord") =>
   supabase.auth.signInWithOAuth({ provider, options: { redirectTo: location.origin + location.pathname } });
 
-const SLOGAN = "Not just another bracket system.";
+const SLOGAN = "Not just another bracket system";
 const SITES = [
   { name: "PaceCorp", domain: "pacecorp.in", url: "https://pacecorp.in", note: "The studio behind it all." },
   { name: "Night Race", domain: "nightrace.pacecorp.in", url: "https://nightrace.pacecorp.in", note: "A music player for late-night drives." },
@@ -76,7 +76,6 @@ export default function App() {
       <footer className="foot">
         <div className="pb"><span>Powered by</span><img src={`${import.meta.env.BASE_URL}pacecorp-logo.png`} alt="" /><b>PaceCorp</b></div>
         <nav className="flinks">{SITES.map((x) => <a key={x.url} href={x.url} target="_blank" rel="noreferrer">{x.domain}</a>)}</nav>
-        <span className="dim small">{SLOGAN}</span>
       </footer>
     </>
   );
@@ -184,8 +183,8 @@ function Home({ userId }: { userId?: string }) {
   return (<>
     <section className="hero"><div className="speed" aria-hidden="true" /><div className="hin">
       <img className="wing" src={`${import.meta.env.BASE_URL}pace-wing.png`} alt="" />
+      <h1>Every match<br /><em>Every bracket</em><br />One link</h1>
       <p className="eyebrow">{SLOGAN}</p>
-      <h1>Every match.<br /><em>Every bracket.</em><br />One link.</h1>
       <p>Run esports and sports tournaments with live brackets, instant scores and a QR code for the big screen.</p>
       <div className="bar" style={{ justifyContent: "center" }}>
         {canCreate ? <a href="#/new"><button>+ New tournament</button></a> : <button onClick={() => oauth("google")}>Sign in to create</button>}
@@ -276,11 +275,27 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
   </form></>);
 }
 
+function DangerZone({ t, notify }: { t: T; notify: Notify }) {
+  const [ask, setAsk] = useState(false);
+  const del = async () => {
+    const { data, error } = await supabase.from("tournaments").delete().eq("id", t.id).select("id");
+    if (error) return notify(error.message, "err");
+    if (!data?.length) return notify("You do not have permission to delete this tournament.", "err");
+    location.hash = "#/"; setTimeout(() => notify("Tournament deleted."), 150);
+  };
+  return (<div className="danger"><h3>Danger zone</h3>
+    {!ask ? <button className="ghost" onClick={() => setAsk(true)}>Delete tournament…</button>
+      : <div className="bar"><span>Delete “{t.name}” for good? Players, results and the bracket are removed. This cannot be undone.</span>
+        <button onClick={del}>Yes, delete</button><button className="ghost" onClick={() => setAsk(false)}>Cancel</button></div>}</div>);
+}
+
 function Manage({ t, people, admins, isHost, hasResults, reload, notify }: { t: T; people: P[]; admins: Admin[]; isHost: boolean; hasResults: boolean; reload: () => Promise<void>; notify: Notify }) {
   const [name, setName] = useState("");
   const [bulk, setBulk] = useState("");
   const [ask, setAsk] = useState<"" | "live" | "cancel">("");
   const [email, setEmail] = useState("");
+  const [rnId, setRnId] = useState("");
+  const [rnName, setRnName] = useState("");
   const editable = ["draft", "registration", "seeding"].includes(t.status);
   const list = people.filter((p) => p.status === "active").sort((a, b) => (a.seed ?? 1e9) - (b.seed ?? 1e9));
   const min = t.format === "double" ? 3 : 2;
@@ -346,6 +361,10 @@ function Manage({ t, people, admins, isHost, hasResults, reload, notify }: { t: 
     <div className="scroll">{list.map((p, i) => <div className="pl" key={p.id}><span className="n">{i + 1}</span><span className="grow">{p.display_name}</span>
       <button className="ghost" onClick={() => move(i, -1)}>▲</button><button className="ghost" onClick={() => move(i, 1)}>▼</button><button className="ghost" onClick={() => remove(p.id)}>✕</button></div>)}</div>
     </>}
+    {!editable && t.status === "live" && <details className="bulk"><summary>Rename a player</summary><div className="bar">
+      <select value={rnId} onChange={(e) => setRnId(e.target.value)}><option value="">Choose a player</option>{list.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}</select>
+      <input type="text" placeholder="New name" value={rnName} onChange={(e) => setRnName(e.target.value)} />
+      <button onClick={async () => { if (!rnId) return notify("Choose a player first.", "err"); if (!fail((await supabase.rpc("rename_participant", { pid: rnId, new_name: rnName })).error)) { setRnName(""); notify("Player renamed."); await reload(); } }}>Rename</button></div></details>}
     <div className="bar">
       {t.status === "draft" && <button className="ghost" onClick={() => go("registration", "Registration is open.")}>Open registration</button>}
       {t.status === "registration" && <button className="ghost" onClick={() => go("seeding", "Registration closed. Time to seed.")}>Close registration</button>}
@@ -501,8 +520,8 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
       const linkOf = (ri: number) => ri >= rounds.length - 1 || side === "GF" || side === "T" ? "nolink" : cnt(rounds[ri + 1]!) === cnt(rounds[ri]!) ? "same" : "pair";
       return (<div key={side}><h3>{label}</h3><div className="cols">
         {rounds.map((r, ri) => <div className={`col ${linkOf(ri)} ${ri > 0 && linkOf(ri - 1) !== "nolink" ? "prev" : ""}`} key={r}><div className="rt">{roundLabel(side, r, rounds.length)}</div><div className="ms">{ms.filter((m) => m.round === r).sort((a, b) => a.position - b.position)
-          .map((m, mi) => <div key={m.id} className={`slot ${mi % 2 ? "even" : "odd"}`}><MatchBox state={matchState(m, rowFor[m.id], t.status === "live")} hit={isHit(m)} fade={!!q && !isHit(m)} m={m} slotName={slotName} scoring={t.scoring_type} row={rowFor[m.id]} isHost={isHost} canScore={canManage && t.status === "live"}
-            onReport={(p) => call({ action: "report", match_id: m.id, ...p }, "Result saved.")}
+          .map((m, mi) => <div key={m.id} className={`slot ${mi % 2 ? "even" : "odd"}`}><MatchBox state={matchState(m, rowFor[m.id], t.status === "live")} hit={isHit(m)} fade={!!q && !isHit(m)} m={m} slotName={slotName} scoring={t.scoring_type} row={rowFor[m.id]} isHost={isHost} canScore={canManage && (t.status === "live" || t.status === "completed")}
+            onReport={(p) => call(p.walkover ? { action: "walkover", match_id: m.id, winner_id: p.walkover } : { action: p.edit ? "edit" : "report", match_id: m.id, games: p.games, winner_id: p.winner_id }, "Result saved.")}
             onDecide={(winner_id, note) => call({ action: "decide", match_id: m.id, winner_id, note }, "Decision saved.")} /></div>)}</div></div>)}
       </div></div>);
     })}
@@ -510,6 +529,7 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
       {!askUndo ? <button className="ghost" onClick={() => setAskUndo(true)}>Undo last result</button>
         : <><span>Undo the last reported result?</span><button onClick={() => { setAskUndo(false); call({ action: "undo" }, "Last result undone."); }}>Yes, undo</button><button className="ghost" onClick={() => setAskUndo(false)}>Cancel</button></>}
     </div>}
+    {isHost && <DangerZone t={t} notify={notify} />}
   </>);
 }
 
@@ -521,12 +541,15 @@ function roundLabel(side: string, r: number, n: number) {
   return `Round ${r}`;
 }
 
-type Report = { games?: GameRow[]; winner_id?: string };
+type Report = { games?: GameRow[]; winner_id?: string; edit?: boolean; walkover?: string };
 function MatchBox({ m, slotName, scoring, row, isHost, canScore, state, hit, fade, onReport, onDecide }: { state: string; hit: boolean; fade: boolean; m: Match; slotName: (s: Slot) => string; scoring: Scoring; row?: R; isHost: boolean; canScore: boolean;
   onReport: (p: Report) => void; onDecide: (winner: string, note: string) => void }) {
   const [games, setGames] = useState<GameRow[]>([{ a: 0, b: 0 }]);
   const [tb, setTb] = useState<GameRow | null>(null);
   const [note, setNote] = useState("");
+  const [editing, setEditing] = useState(false);
+  const startEdit = () => { const g = (row?.games ?? []).filter((x) => !x.tb); setGames(g.length ? g : [{ a: 0, b: 0 }]); setTb(row?.games?.find((x) => x.tb) ?? null); setEditing(true); };
+  const submit = (p: Report) => { onReport(editing ? { ...p, edit: true } : p); setEditing(false); };
   const ids = [m.a, m.b].map((x) => (x.kind === "entrant" ? x.id : ""));
   const win = (x: Slot) => x.kind === "entrant" && x.id === m.winnerId ? "w" : "";
   const awaiting = row?.status === "awaiting_host";
@@ -543,21 +566,25 @@ function MatchBox({ m, slotName, scoring, row, isHost, canScore, state, hit, fad
     {awaiting && isHost && canScore && <div className="row" style={{ display: "grid" }}>
       <input type="text" placeholder="Optional note" value={note} onChange={(e) => setNote(e.target.value)} />
       <div className="bar">{ids.map((id, i) => <button key={id} onClick={() => onDecide(id, note)}>{slotName(i ? m.b : m.a)} wins</button>)}</div></div>}
-    {canScore && m.status === "ready" && !row && <div className="entry">
+    {canScore && ((m.status === "ready" && !row) || editing) && <div className="entry">
       {scoring === "sets" && <>
         {games.map((g, i) => <div className="gr" key={i}><span className="dim">G{i + 1}</span>{inp(g, "a", (x) => setGames(games.map((y, j) => (j === i ? x : y))))} – {inp(g, "b", (x) => setGames(games.map((y, j) => (j === i ? x : y))))}</div>)}
         <div className="bar"><span className="dim">Bo{m.bestOf}</span>
           {games.length < m.bestOf && <button className="ghost" onClick={() => setGames([...games, { a: 0, b: 0 }])}>+ game</button>}
           {games.length > 1 && <button className="ghost" onClick={() => setGames(games.slice(0, -1))}>−</button>}
-          <button onClick={() => onReport({ games })}>Save</button></div></>}
+          <button onClick={() => submit({ games })}>Save</button></div></>}
       {scoring === "points" && <>
         <div className="gr">{inp(g0, "a", (x) => setGames([x]))} – {inp(g0, "b", (x) => setGames([x]))}</div>
         {g0.a === g0.b && (tb
           ? <div className="gr"><span className="dim">Tiebreak</span>{inp(tb, "a", setTb)} – {inp(tb, "b", setTb)}</div>
           : <div className="bar"><span className="dim">Level</span><button className="ghost" onClick={() => setTb({ a: 0, b: 0 })}>+ tiebreak round</button></div>)}
-        <div className="bar"><button onClick={() => onReport({ games: [g0, ...(g0.a === g0.b && tb ? [{ ...tb, tb: true }] : [])] })}>Save</button></div></>}
-      {scoring === "winloss" && <div className="bar">{ids.map((id, i) => <button key={id} onClick={() => onReport({ winner_id: id })}>{slotName(i ? m.b : m.a)} wins</button>)}</div>}
+        <div className="bar"><button onClick={() => submit({ games: [g0, ...(g0.a === g0.b && tb ? [{ ...tb, tb: true }] : [])] })}>Save</button></div></>}
+      {scoring === "winloss" && <div className="bar">{ids.map((id, i) => <button key={id} onClick={() => submit({ winner_id: id })}>{slotName(i ? m.b : m.a)} wins</button>)}</div>}
     </div>}
+    {canScore && m.status === "ready" && !row && !editing && <div className="row wo"><span className="dim">Walkover</span>
+      <span>{ids.map((id, i) => <button key={id} className="ghost" onClick={() => onReport({ walkover: id })}>{slotName(i ? m.b : m.a)}</button>)}</span></div>}
+    {canScore && m.status === "complete" && !m.auto && row?.status === "final" && !editing && <div className="row"><button className="ghost" onClick={startEdit}>Edit result</button></div>}
+    {editing && <div className="row"><button className="ghost" onClick={() => setEditing(false)}>Cancel edit</button></div>}
   </div>);
 }
 
@@ -611,7 +638,7 @@ function Modes() {
 
 function About() {
   return (<div className="about">
-    <h2>About Slipstream</h2><p className="slogan">{SLOGAN}</p>
+    <h2>About Slipstream</h2>
     <p>Slipstream is a fast, clean bracket platform for esports and real-world sports. Create a tournament, add players, report scores, and share one live link. Winners advance on their own.</p>
     <h3>Today</h3>
     <p>Single and double elimination brackets, best-of series, player registration, bulk player import, seeding, live updates and a full undo for score mistakes. The first event is a 1v1 Rocket League tournament.</p>
