@@ -8,15 +8,19 @@ type Scoring = "sets" | "points" | "winloss";
 type GameRow = { a: number; b: number; tb?: boolean };
 type T = { id: string; owner_id: string; name: string; slug: string; status: string; format: "single" | "double";
   best_of: number; finals_best_of: number; third_place: boolean; grand_final_reset: boolean; scoring_type: Scoring;
-  visibility: string; poster_url: string | null; org_id: string | null };
+  visibility: string; poster_url: string | null; org_id: string | null;
+  finished_at: string | null; retain_until: string | null; share_image_url: string | null };
 type P = { id: string; user_id: string | null; display_name: string; seed: number | null; status: string };
 type R = { seq: number; match_id: string; winner_id: string | null; score_a: number | null; score_b: number | null;
   games: GameRow[] | null; status: "final" | "awaiting_host"; note: string | null };
 type Admin = { user_id: string; name: string };
 type L = { id: string; name: string; slug: string; status: string; poster_url?: string | null };
 type Notify = (text: string, kind?: "ok" | "err") => void;
-const oauth = (provider: "google" | "discord") =>
-  supabase.auth.signInWithOAuth({ provider, options: { redirectTo: location.origin + location.pathname } });
+const oauth = (provider: "google" | "discord") => {
+  sessionStorage.setItem("returnTo", location.hash);
+  return supabase.auth.signInWithOAuth({ provider, options: { redirectTo: location.origin + location.pathname } });
+};
+const SHARE_BASE = (import.meta.env.VITE_SHARE_BASE as string | undefined)?.replace(/\/$/, "");
 
 const SLOGAN = "Not just another bracket system";
 const SITES = [
@@ -47,6 +51,11 @@ export default function App() {
     return () => data.subscription.unsubscribe();
   }, []);
   useEffect(() => setNote(null), [hash]);
+  useEffect(() => {
+    if (!session) return;
+    const r = sessionStorage.getItem("returnTo");
+    if (r) { sessionStorage.removeItem("returnTo"); if (r !== location.hash && (location.hash === "" || location.hash === "#/")) location.hash = r; }
+  }, [session]);
   const userId = session?.user.id;
   const slug = hash.startsWith("#/t/") ? hash.slice(4) : null;
   return (
@@ -127,6 +136,49 @@ function Schedule({ br, names, rowFor, q, live }: { br: Bracket; names: Record<s
         <span className="vs"><b>{nm(m.a)}</b> vs <b>{nm(m.b)}</b></span>
         <span>{m.status === "complete" ? `${m.score?.a ?? ""}–${m.score?.b ?? ""}` : ""}</span><span className={pillCls(st)}>{st}</span></div>); })}</section>)}
     {all.length === 0 && <p className="dim">No matches found.</p>}</>);
+}
+
+async function makeShareCard(uid: string, m: { name: string; game?: string; icon?: string | null; org?: string | null }): Promise<string | null> {
+  try {
+    const W = 1200, H = 630, c = document.createElement("canvas"); c.width = W; c.height = H;
+    const g = c.getContext("2d")!;
+    await document.fonts.load("800 80px Oxanium").catch(() => {});
+    const bg = g.createLinearGradient(0, 0, W, H); bg.addColorStop(0, "#0b1a3a"); bg.addColorStop(1, "#050b18");
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    g.strokeStyle = "rgba(235,164,61,.14)"; g.lineWidth = 3;
+    for (let x = -H; x < W; x += 56) { g.beginPath(); g.moveTo(x, H); g.lineTo(x + H * 0.6, 0); g.stroke(); }
+    g.fillStyle = "#eba43d"; g.fillRect(0, 0, 14, H);
+    const img = new Image(); img.src = `${import.meta.env.BASE_URL}pace-wing.png`; await img.decode();
+    g.drawImage(img, 70, 52, 110, 69);
+    g.fillStyle = "#eba43d"; g.font = "700 30px Oxanium, Arial, sans-serif"; g.fillText("SLIPSTREAM", 200, 98);
+    g.fillStyle = "#ffffff"; g.font = "800 84px Oxanium, Arial, sans-serif";
+    const lines: string[] = []; let cur = "";
+    for (const w of m.name.toUpperCase().split(" ")) { const t = cur ? `${cur} ${w}` : w; if (g.measureText(t).width > 1040 && cur) { lines.push(cur); cur = w; } else cur = t; }
+    lines.push(cur);
+    lines.slice(0, 3).forEach((l, i) => g.fillText(l, 70, 270 + i * 96));
+    g.fillStyle = "#eba43d"; g.font = "700 34px Oxanium, Arial, sans-serif";
+    g.fillText(`${m.icon ?? ""} ${m.game ?? ""}${m.org ? "   |   " + m.org : ""}`.trim(), 70, 560);
+    g.fillStyle = "#8f9bb5"; g.font = "600 24px Oxanium, Arial, sans-serif"; g.textAlign = "right"; g.fillText("Powered by PaceCorp", W - 60, 570);
+    const blob: Blob | null = await new Promise((r) => c.toBlob(r, "image/png"));
+    if (!blob) return null;
+    const path = `${uid}/share-${Date.now()}.png`;
+    const { error } = await supabase.storage.from("posters").upload(path, blob, { contentType: "image/png" });
+    return error ? null : supabase.storage.from("posters").getPublicUrl(path).data.publicUrl;
+  } catch { return null; }
+}
+
+function ActivityLog({ tid }: { tid: string }) {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const load = async () => {
+    const { data } = await supabase.from("audit_log").select("id,actor_id,action,detail,created_at").eq("tournament_id", tid).order("id", { ascending: false }).limit(100);
+    const ids = [...new Set((data ?? []).map((r) => r.actor_id).filter(Boolean))] as string[];
+    const { data: pf } = ids.length ? await supabase.from("profiles").select("id,display_name").in("id", ids) : { data: [] as any[] };
+    setRows((data ?? []).map((r) => ({ ...r, who: pf?.find((x) => x.id === r.actor_id)?.display_name ?? "-" })));
+  };
+  return (<details className="bulk" onToggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) load(); }}><summary>Activity log</summary>
+    {rows === null ? <p className="dim">Loading…</p> : rows.length === 0 ? <p className="dim">Nothing yet.</p>
+      : <div className="scroll">{rows.map((r) => <div className="log" key={r.id}><span className="dim">{new Date(r.created_at).toLocaleString()}</span><b>{r.who}</b>
+          <span>{String(r.action).replace("_", " ")}{r.detail?.match_id ? ` · ${r.detail.match_id}` : ""}{r.detail?.name ? ` · ${r.detail.name}` : ""}</span></div>)}</div>}</details>);
 }
 
 async function uploadPoster(uid: string, file: File): Promise<string | { error: string }> {
@@ -248,8 +300,9 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Math.random().toString(36).slice(2, 6);
     let poster_url: string | null = null;
     if (poster) { const up = await uploadPoster(userId, poster); if (typeof up !== "string") return notify(up.error, "err"); poster_url = up; }
+    const share_image_url = await makeShareCard(userId, { name, game: game?.name, icon: game?.icon, org: orgs.find((o) => o.id === f.org_id)?.name });
     const { error } = await supabase.from("tournaments").insert({
-      visibility: f.visibility, org_id: f.org_id || null, poster_url, owner_id: userId, name, slug, game_id: f.game_id || null, format: f.format, scoring_type: game?.scoring_type ?? "sets",
+      share_image_url, visibility: f.visibility, org_id: f.org_id || null, poster_url, owner_id: userId, name, slug, game_id: f.game_id || null, format: f.format, scoring_type: game?.scoring_type ?? "sets",
       best_of: sets ? f.best_of : 1, finals_best_of: sets ? f.finals_best_of : 1, third_place: f.third_place, grand_final_reset: f.grand_final_reset });
     if (error) return notify(error.message, "err");
     location.hash = `#/t/${slug}`;
@@ -289,11 +342,14 @@ function DangerZone({ t, notify }: { t: T; notify: Notify }) {
         <button onClick={del}>Yes, delete</button><button className="ghost" onClick={() => setAsk(false)}>Cancel</button></div>}</div>);
 }
 
-function Manage({ t, people, admins, isHost, hasResults, reload, notify }: { t: T; people: P[]; admins: Admin[]; isHost: boolean; hasResults: boolean; reload: () => Promise<void>; notify: Notify }) {
+function Manage({ t, people, admins, isHost, hasResults, shareMeta, onAddLate, reload, notify }: { t: T; people: P[]; admins: Admin[]; isHost: boolean; hasResults: boolean; shareMeta: { game?: string; icon?: string | null; org?: string | null }; onAddLate: (name: string) => void; reload: () => Promise<void>; notify: Notify }) {
   const [name, setName] = useState("");
   const [bulk, setBulk] = useState("");
   const [ask, setAsk] = useState<"" | "live" | "cancel">("");
   const [email, setEmail] = useState("");
+  const [late, setLate] = useState("");
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState<number | null>(null);
   const [rnId, setRnId] = useState("");
   const [rnName, setRnName] = useState("");
   const editable = ["draft", "registration", "seeding"].includes(t.status);
@@ -318,6 +374,17 @@ function Manage({ t, people, admins, isHost, hasResults, reload, notify }: { t: 
     if (list.length < min) { setAsk(""); return notify(`Add at least ${min} players first.`, "err"); }
     if (fail((await supabase.rpc("set_seeds", { tid: t.id, ids: list.map((p) => p.id) })).error)) return;
     await go("live", "The tournament is live.");
+  };
+  const removePoster = async () => {
+    const path = t.poster_url?.split("/posters/")[1];
+    if (fail((await supabase.from("tournaments").update({ poster_url: null }).eq("id", t.id)).error)) return;
+    if (path) await supabase.storage.from("posters").remove([decodeURIComponent(path)]);
+    notify("Poster removed."); await reload();
+  };
+  const regenCard = async () => {
+    const url = await makeShareCard(t.owner_id, { name: t.name, ...shareMeta });
+    if (!url) return notify("Could not make the share card.", "err");
+    if (!fail((await supabase.from("tournaments").update({ share_image_url: url }).eq("id", t.id)).error)) { notify("Share card updated."); await reload(); }
   };
   const addAdmin = async () => {
     const e = email.trim(); if (!e) return;
@@ -358,18 +425,24 @@ function Manage({ t, people, admins, isHost, hasResults, reload, notify }: { t: 
         <label className="file ghost">Upload CSV / Excel (.xlsx)<input type="file" accept=".csv,.txt,.xlsx" hidden onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} /></label></div>
     </details>
     {list.length === 0 && <p className="dim">No players yet.</p>}
-    <div className="scroll">{list.map((p, i) => <div className="pl" key={p.id}><span className="n">{i + 1}</span><span className="grow">{p.display_name}</span>
+    <div className="scroll">{list.map((p, i) => <div className={`pl ${dragOver === i ? "over" : ""}`} key={p.id} draggable
+      onDragStart={() => setDragFrom(i)} onDragOver={(e) => { e.preventDefault(); setDragOver(i); }} onDragEnd={() => { setDragFrom(null); setDragOver(null); }}
+      onDrop={() => { if (dragFrom !== null && dragFrom !== i) { const ids = list.map((x) => x.id); const [it] = ids.splice(dragFrom, 1); ids.splice(i, 0, it!); saveOrder(ids); } setDragFrom(null); setDragOver(null); }}>
+      <span className="grip" title="Drag to reorder">⋮⋮</span><span className="n">{i + 1}</span><span className="grow">{p.display_name}</span>
       <button className="ghost" onClick={() => move(i, -1)}>▲</button><button className="ghost" onClick={() => move(i, 1)}>▼</button><button className="ghost" onClick={() => remove(p.id)}>✕</button></div>)}</div>
     </>}
     {!editable && t.status === "live" && <details className="bulk"><summary>Rename a player</summary><div className="bar">
       <select value={rnId} onChange={(e) => setRnId(e.target.value)}><option value="">Choose a player</option>{list.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}</select>
       <input type="text" placeholder="New name" value={rnName} onChange={(e) => setRnName(e.target.value)} />
       <button onClick={async () => { if (!rnId) return notify("Choose a player first.", "err"); if (!fail((await supabase.rpc("rename_participant", { pid: rnId, new_name: rnName })).error)) { setRnName(""); notify("Player renamed."); await reload(); } }}>Rename</button></div></details>}
+    {!editable && t.status === "live" && <details className="bulk"><summary>Add a late player (first round)</summary><div className="bar">
+      <input type="text" placeholder="Player name" value={late} onChange={(e) => setLate(e.target.value)} /><button onClick={() => { onAddLate(late); setLate(""); }}>Add player</button></div>
+      <p className="dim">The new player takes the next free first-round slot and faces one of the lowest-seeded players who had a bye. It is refused once that slot has already been played.</p></details>}
     <div className="bar">
       {t.status === "draft" && <button className="ghost" onClick={() => go("registration", "Registration is open.")}>Open registration</button>}
       {t.status === "registration" && <button className="ghost" onClick={() => go("seeding", "Registration closed. Time to seed.")}>Close registration</button>}
       {t.status === "seeding" && <button className="ghost" onClick={() => go("registration", "Registration reopened.")}>Reopen registration</button>}
-      {editable && t.status !== "draft" && (ask !== "live" ? <button onClick={() => setAsk("live")}>Go live…</button>
+      {editable && isHost && t.status !== "draft" && (ask !== "live" ? <button onClick={() => setAsk("live")}>Go live…</button>
         : <><span>Lock seeds and start the bracket?</span><button onClick={goLive}>Yes, go live</button><button className="ghost" onClick={() => setAsk("")}>Cancel</button></>)}
       {t.status === "draft" && <button onClick={() => go("seeding", "Seeding stage.")}>Skip to seeding</button>}
       {t.status === "live" && isHost && !hasResults && <button className="ghost" onClick={() => go("seeding", "Back to seeding.")}>Back to seeding</button>}
@@ -382,7 +455,9 @@ function Manage({ t, people, admins, isHost, hasResults, reload, notify }: { t: 
       <label className="file ghost">Change poster<input type="file" hidden accept="image/jpeg,image/png,image/webp" onChange={async (e) => {
         const file = e.target.files?.[0]; e.target.value = ""; if (!file) return;
         const up = await uploadPoster(t.owner_id, file); if (typeof up !== "string") return notify(up.error, "err");
-        if (!fail((await supabase.from("tournaments").update({ poster_url: up }).eq("id", t.id)).error)) { notify("Poster updated."); await reload(); } }} /></label></div></>}
+        if (!fail((await supabase.from("tournaments").update({ poster_url: up }).eq("id", t.id)).error)) { notify("Poster updated."); await reload(); } }} /></label>
+      {t.poster_url && <button className="ghost" onClick={removePoster}>Remove poster</button>}
+      <button className="ghost" onClick={regenCard}>Refresh share card</button></div></>}
     {isHost && <><h3>Admins</h3>
       <p className="dim">Admins can score matches, manage players and seeds, and start the bracket. Only you can decide ties, edit settings or cancel.</p>
       {admins.map((a) => <div className="pl" key={a.user_id}><span className="grow">{a.name}</span><button className="ghost" onClick={() => removeAdmin(a.user_id)}>✕</button></div>)}
@@ -397,6 +472,7 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
   const [results, setResults] = useState<R[]>([]);
   const [admins, setAdmins] = useState<Admin[]>([]);
   const [org, setOrg] = useState<{ name: string; slug: string } | null>(null);
+  const [game, setGame] = useState<{ name: string; icon: string | null } | null>(null);
   const [missing, setMissing] = useState(false);
   const [askUndo, setAskUndo] = useState(false);
   const [regName, setRegName] = useState<string | null>(null);
@@ -411,6 +487,7 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
     if (!tt) { setMissing(true); return; }
     setT(tt);
     if (tt.org_id) { const { data: o } = await supabase.from("organizations").select("name,slug").eq("id", tt.org_id).maybeSingle(); setOrg(o); } else setOrg(null);
+    if (tt.game_id) { const { data: gm } = await supabase.from("games").select("name,icon").eq("id", tt.game_id).maybeSingle(); setGame(gm); }
     const [p, r, a] = await Promise.all([
       supabase.from("participants").select("id,user_id,display_name,seed,status").eq("tournament_id", tt.id).order("seed"),
       supabase.from("match_results").select("*").eq("tournament_id", tt.id).order("seq"),
@@ -453,7 +530,10 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
   const rowFor = Object.fromEntries(results.map((r) => [r.match_id, r]));
   const open = ["draft", "registration", "seeding"].includes(t.status);
   const finished = t.status === "completed" || t.status === "cancelled";
-  const link = `${location.origin}${location.pathname}#/t/${t.slug}`;
+  const link = SHARE_BASE ? `${SHARE_BASE}/t/${t.slug}` : `${location.origin}${location.pathname}#/t/${t.slug}`;
+  const downloadPdf = () => { setView("bracket"); setTimeout(() => window.print(), 250); };
+  const keptUntil = t.retain_until && new Date(t.retain_until).getTime() > Date.now() ? new Date(t.retain_until) : null;
+  const msLeft = t.finished_at && !keptUntil ? new Date(t.finished_at).getTime() + 24 * 3600e3 - Date.now() : null;
   const copyLink = async () => { try { await navigator.clipboard.writeText(link); notify("Link copied."); } catch { notify(link); } };
   const showQr = async () => {
     const QR = (await import("qrcode")).default;
@@ -483,15 +563,21 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
 
   return (<>
     {t.poster_url && <img className="poster" src={t.poster_url} alt="" />}
+    <div className="print-only"><h1>{t.name}</h1><p>{game?.name} · {t.format === "single" ? "Single" : "Double"} elimination · {new Date().toLocaleDateString()} · Powered by PaceCorp · slipstream.pacecorp.in</p></div>
     <h2>{t.name} <span className="dim" style={{ fontSize: 14 }}>· {t.status}{t.visibility !== "public" ? ` · ${t.visibility}` : ""} · {t.format === "single" ? "Single" : "Double"} elimination · {SCORING_LABEL[t.scoring_type]}</span></h2>
-    {t.visibility !== "private" && <div className="bar">
+    {(t.visibility !== "private" || canManage) && <div className="bar">
       <button className="ghost" onClick={copyLink}>Copy link</button><button className="ghost" onClick={showQr}>QR code</button>
+      {canManage && bracket && <button className="ghost" onClick={downloadPdf}>Download PDF</button>}
       {liveOn && <span className="dim">● Live updates on</span>}</div>}
     {qr && <div className="qr"><img src={qr.img} alt="QR code for this tournament" /><div><p className="dim">{qr.url}</p>
       <div className="bar"><button onClick={() => setFull(true)}>Full screen</button><a href={qr.img} download={`${t.slug}-qr.png`}><button className="ghost">Download</button></a><button className="ghost" onClick={() => setQr(null)}>Close</button></div></div></div>}
     {full && qr && <div className="qrfull" onClick={() => setFull(false)}><img src={qr.img} alt="" /><h2>{t.name}</h2><p>{qr.url}</p><span className="dim">Tap anywhere to close</span></div>}
     {org && <p className="dim">Hosted by <a href={`#/org/${org.slug}`}>{org.name}</a></p>}
     {t.status === "cancelled" && <p className="note err">This tournament was cancelled.</p>}
+    {canManage && msLeft !== null && <p className="note err">{msLeft > 0
+      ? `This tournament is deleted automatically in ${Math.floor(msLeft / 3600e3)}h ${Math.floor((msLeft % 3600e3) / 60e3)}m (24 hours after it ended). Download the PDF now. To keep it longer, contact PaceCorp (paid).`
+      : "This tournament is scheduled for automatic deletion. Download the PDF now, or contact PaceCorp to keep it (paid)."}</p>}
+    {canManage && keptUntil && <p className="dim">Kept until {keptUntil.toLocaleString()}.</p>}
     {champ && <div className="champ"><span>🏆 Champion</span><b>{names[champ]}</b></div>}
     {t.status === "registration" && !registered && (userId
       ? (regName === null
@@ -501,7 +587,8 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
               <button type="submit">Confirm registration</button><button type="button" className="ghost" onClick={() => setRegName(null)}>Cancel</button></form>)
       : <p className="dim">Sign in to register.</p>)}
     {t.status === "registration" && registered && <p className="dim">You are registered.</p>}
-    {canManage && !finished && <Manage t={t} people={people} admins={admins} isHost={isHost} hasResults={results.length > 0} reload={load} notify={notify} />}
+    {canManage && !finished && <Manage t={t} people={people} admins={admins} isHost={isHost} hasResults={results.length > 0} shareMeta={{ game: game?.name, icon: game?.icon, org: org?.name }}
+      onAddLate={(name) => call({ action: "add_player", name }, "Player added to round 1.")} reload={load} notify={notify} />}
     {!canManage && open && <><p className="dim">The bracket appears when the tournament goes live.</p>
       <h3>Players ({people.length})</h3><div className="scroll">{people.map((p) => <div key={p.id}>{p.display_name}</div>)}</div></>}
     {bracket && <>
@@ -529,6 +616,8 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
       {!askUndo ? <button className="ghost" onClick={() => setAskUndo(true)}>Undo last result</button>
         : <><span>Undo the last reported result?</span><button onClick={() => { setAskUndo(false); call({ action: "undo" }, "Last result undone."); }}>Yes, undo</button><button className="ghost" onClick={() => setAskUndo(false)}>Cancel</button></>}
     </div>}
+    {bracket && t.status === "completed" && <div className="print-only"><h3>Final standings</h3><Standings br={bracket} names={names} /></div>}
+    {canManage && <ActivityLog tid={t.id} />}
     {isHost && <DangerZone t={t} notify={notify} />}
   </>);
 }
