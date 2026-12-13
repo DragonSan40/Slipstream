@@ -158,3 +158,16 @@ button:active,.tile:active{transform:scale(.98)}button:hover:not(.ghost){transfo
 .tbl th,.tbl td{padding:9px 10px;text-align:center;border-bottom:1px solid var(--line)}.tbl th{font:700 12px Oxanium,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
 .tbl td:nth-child(2),.tbl th:nth-child(2){text-align:left}.tbl tr.adv{background:#eba43d14;box-shadow:inset 3px 0 var(--acc)}
 @media print{.tbl{background:#fff!important;color:#000!important}.tbl th,.tbl td{border-color:#aaa!important;color:#000!important}}
+
+/* ===== v7: title cards ===== */
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.pcard{position:relative;display:flex;align-items:flex-end;aspect-ratio:16/10;overflow:hidden;color:#fff;text-decoration:none;cursor:pointer;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--acc);clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,0 100%);transition:transform .2s ease,border-color .2s ease}
+.pcard .bg{position:absolute;inset:0;background-size:cover;background-position:center;transition:transform .5s ease}
+.pcard::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(5,11,24,0) 35%,rgba(5,11,24,.92))}
+.pcard .ptxt{position:relative;z-index:1;display:flex;flex-direction:column;gap:2px;padding:14px}
+.pcard b{font:800 22px Oxanium,sans-serif;text-transform:uppercase;letter-spacing:.05em;text-shadow:0 2px 12px #000}.pcard .ptxt span{font-size:13px;color:#c9d2e4}
+.pcard:hover{transform:translateY(-3px);border-color:var(--acc)}.pcard:hover .bg{transform:scale(1.07)}.pcard.open{border-color:var(--acc);box-shadow:inset 0 -3px var(--acc)}
+.pcard.mini{aspect-ratio:21/8;max-width:440px}.pcard.mini b{font-size:18px}
+.mcard .art{display:block;width:100%;height:auto;margin-bottom:10px;background:linear-gradient(160deg,var(--card2),#08122a);border:1px solid var(--line)}
+.mphoto{aspect-ratio:16/9;background-size:cover;background-position:center;margin-bottom:10px;border:1px solid var(--line)}
+@media(max-width:600px){.pgrid{grid-template-columns:1fr 1fr;gap:10px}.pcard b{font-size:16px}.pcard .ptxt{padding:10px}.pcard .ptxt span{font-size:11px}}
