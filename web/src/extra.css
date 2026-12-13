@@ -151,3 +151,10 @@ button:active,.tile:active{transform:scale(.98)}button:hover:not(.ghost){transfo
   .champ{background:#fff!important;border:2px solid #000!important;color:#000!important}.champ b,.champ span{color:#000!important;text-shadow:none!important}
   .scroll{max-height:none!important;overflow:visible!important}.pl{background:#fff!important;color:#000!important;border:1px solid #aaa!important;break-inside:avoid}
 }
+
+/* ===== v6: league formats ===== */
+.rgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.tbl{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line)}
+.tbl th,.tbl td{padding:9px 10px;text-align:center;border-bottom:1px solid var(--line)}.tbl th{font:700 12px Oxanium,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.tbl td:nth-child(2),.tbl th:nth-child(2){text-align:left}.tbl tr.adv{background:#eba43d14;box-shadow:inset 3px 0 var(--acc)}
+@media print{.tbl{background:#fff!important;color:#000!important}.tbl th,.tbl td{border-color:#aaa!important;color:#000!important}}

@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
+import { fixtures, leagueComplete, qualifiers, table, groupsOf, type Fx, type LRes, type LeagueCfg, type Row } from "../../supabase/functions/_shared/league-engine.ts";
 import { rebuild, bestOfPreset, champion, type Bracket, type Match, type Slot } from "../../supabase/functions/_shared/bracket-engine.ts";
 import "./extra.css";
 
 type Scoring = "sets" | "points" | "winloss";
 type GameRow = { a: number; b: number; tb?: boolean };
-type T = { id: string; owner_id: string; name: string; slug: string; status: string; format: "single" | "double";
+const FORMAT_LABEL: Record<string, string> = { single: "Single elimination", double: "Double elimination", round_robin: "Round robin", swiss: "Swiss", groups: "Groups + knockout" };
+type T = { id: string; owner_id: string; name: string; slug: string; status: string; format: "single" | "double" | "round_robin" | "swiss" | "groups";
+  group_count: number; advance_per_group: number; swiss_rounds: number | null; double_round_robin: boolean; knockout_format: "single" | "double"; points_win: number; points_draw: number;
   best_of: number; finals_best_of: number; third_place: boolean; grand_final_reset: boolean; scoring_type: Scoring;
   visibility: string; poster_url: string | null; org_id: string | null;
   finished_at: string | null; retain_until: string | null; share_image_url: string | null };
@@ -271,7 +274,7 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
   const [orgs, setOrgs] = useState<{ id: string; name: string }[]>([]);
   const [poster, setPoster] = useState<File | null>(null);
   const [newOrg, setNewOrg] = useState("");
-  const [f, setF] = useState({ visibility: "public", org_id: "", name: "", game_id: 0, format: "single", best_of: 3, finals_best_of: 5, third_place: false, grand_final_reset: true });
+  const [f, setF] = useState({ visibility: "public", org_id: "", name: "", game_id: 0, format: "single", group_count: 4, advance: 2, ko: "single", swiss_rounds: "", double_rr: false, best_of: 3, finals_best_of: 5, third_place: false, grand_final_reset: true });
   const game = games.find((g) => g.id === f.game_id);
   const sets = (game?.scoring_type ?? "sets") === "sets";
   const pick = (id: number, list = games) => {
@@ -282,7 +285,7 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
     const d = (data ?? []) as G[]; setGames(d);
     const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
     const g = d.find((x) => x.slug === q.get("game")) ?? d[0]; if (g) pick(g.id, d);
-    const fm = q.get("format"); if (fm === "single" || fm === "double") setF((x) => ({ ...x, format: fm }));
+    const fm = q.get("format"); if (["single", "double", "round_robin", "swiss", "groups"].includes(fm ?? "")) setF((x) => ({ ...x, format: fm! }));
   }); }, []);
   useEffect(() => { if (userId) supabase.from("organizations").select("id,name").eq("owner_id", userId).order("created_at").then(({ data }) => setOrgs(data ?? [])); }, [userId]);
   if (!userId) return (<><h2>New tournament</h2><p>Sign in to create a tournament.</p>
@@ -302,7 +305,7 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
     if (poster) { const up = await uploadPoster(userId, poster); if (typeof up !== "string") return notify(up.error, "err"); poster_url = up; }
     const share_image_url = await makeShareCard(userId, { name, game: game?.name, icon: game?.icon, org: orgs.find((o) => o.id === f.org_id)?.name });
     const { error } = await supabase.from("tournaments").insert({
-      share_image_url, visibility: f.visibility, org_id: f.org_id || null, poster_url, owner_id: userId, name, slug, game_id: f.game_id || null, format: f.format, scoring_type: game?.scoring_type ?? "sets",
+      share_image_url, visibility: f.visibility, org_id: f.org_id || null, poster_url, owner_id: userId, name, slug, game_id: f.game_id || null, format: f.format, group_count: f.group_count, advance_per_group: f.advance, knockout_format: f.ko, swiss_rounds: f.swiss_rounds ? Number(f.swiss_rounds) : null, double_round_robin: f.double_rr, scoring_type: game?.scoring_type ?? "sets",
       best_of: sets ? f.best_of : 1, finals_best_of: sets ? f.finals_best_of : 1, third_place: f.third_place, grand_final_reset: f.grand_final_reset });
     if (error) return notify(error.message, "err");
     location.hash = `#/t/${slug}`;
@@ -319,11 +322,15 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
     {poster && <img className="poster" src={URL.createObjectURL(poster)} alt="" />}
     <label>Game<select value={f.game_id} onChange={(e) => pick(+e.target.value)}>{games.map((g) => <option key={g.id} value={g.id}>{g.icon} {g.name}</option>)}</select></label>
     {game && <p className="dim" style={{ margin: 0 }}>Scoring: {SCORING_LABEL[game.scoring_type]}</p>}
-    <label>Format<select value={f.format} onChange={(e) => set("format", e.target.value)}><option value="single">Single elimination</option><option value="double">Double elimination</option></select></label>
+    <label>Format<select value={f.format} onChange={(e) => set("format", e.target.value)}><option value="single">Single elimination</option><option value="double">Double elimination</option><option value="round_robin">Round robin</option><option value="swiss">Swiss</option><option value="groups">Groups + knockout</option></select></label>
     {sets && <><label>Matches<span>{bo("best_of")}</span></label><label>Finals<span>{bo("finals_best_of")}</span></label></>}
-    {f.format === "single"
-      ? <label><span><input type="checkbox" checked={f.third_place} onChange={(e) => set("third_place", e.target.checked)} /> Third place match</span></label>
-      : <label><span><input type="checkbox" checked={f.grand_final_reset} onChange={(e) => set("grand_final_reset", e.target.checked)} /> Grand final reset</span></label>}
+    {f.format === "single" && <label><span><input type="checkbox" checked={f.third_place} onChange={(e) => set("third_place", e.target.checked)} /> Third place match</span></label>}
+    {f.format === "double" && <label><span><input type="checkbox" checked={f.grand_final_reset} onChange={(e) => set("grand_final_reset", e.target.checked)} /> Grand final reset</span></label>}
+    {f.format === "round_robin" && <label><span><input type="checkbox" checked={f.double_rr} onChange={(e) => set("double_rr", e.target.checked)} /> Play everyone twice (home and away)</span></label>}
+    {f.format === "swiss" && <label>Rounds (leave empty for automatic)<input type="text" inputMode="numeric" value={f.swiss_rounds} onChange={(e) => set("swiss_rounds", e.target.value.replace(/\D/g, ""))} /></label>}
+    {f.format === "groups" && <><label>Groups<select value={f.group_count} onChange={(e) => set("group_count", +e.target.value)}>{[2, 3, 4, 6, 8].map((n) => <option key={n} value={n}>{n} groups</option>)}</select></label>
+      <label>Players advancing per group<select value={f.advance} onChange={(e) => set("advance", +e.target.value)}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
+      <label>Knockout stage<select value={f.ko} onChange={(e) => set("ko", e.target.value)}><option value="single">Single elimination</option><option value="double">Double elimination</option></select></label></>}
     <div><button type="submit">Create</button></div>
   </form></>);
 }
@@ -511,16 +518,27 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
   }, [slug]);
 
   const names = useMemo(() => Object.fromEntries(people.map((p) => [p.id, p.display_name])), [people]);
+  const league = useMemo<LeagueData | null>(() => {
+    if (!t || !["round_robin", "swiss", "groups"].includes(t.format)) return null;
+    const ids = people.filter((p) => p.status === "active" && p.seed != null).sort((x, y) => x.seed! - y.seed!).map((p) => p.id);
+    const cfg: LeagueCfg = { format: t.format as LeagueCfg["format"], ids, doubleRound: t.double_round_robin, groups: t.group_count, swissRounds: t.swiss_rounds ?? undefined };
+    const res: Record<string, LRes> = Object.fromEntries(results.filter((r) => r.status === "final" && !/^[A-Z]/.test(r.match_id))
+      .map((r) => [r.match_id, { matchId: r.match_id, winnerId: r.winner_id, a: r.score_a ?? 0, b: r.score_b ?? 0 }]));
+    const fx = fixtures(cfg, res), pts = { w: t.points_win, d: t.points_draw, l: 0 };
+    return { cfg, res, fx, pts, done: leagueComplete(cfg, fx, res) };
+  }, [t, people, results]);
   const bracket = useMemo(() => {
     if (!t || !["live", "completed"].includes(t.status)) return null;
-    const entrants = people.filter((p) => p.status === "active" && p.seed != null).map((p) => ({ id: p.id, seed: p.seed! }));
+    if (league && !(t.format === "groups" && league.done)) return null;
+    const entrants = league ? qualifiers(league.cfg, league.fx, league.res, league.pts, t.advance_per_group).map((id, i) => ({ id, seed: i + 1 }))
+      : people.filter((p) => p.status === "active" && p.seed != null).map((p) => ({ id: p.id, seed: p.seed! }));
     try {
       return rebuild(
-        { format: t.format, thirdPlace: t.third_place, grandFinalReset: t.grand_final_reset, entrants,
+        { format: (league ? t.knockout_format : t.format) as "single" | "double", thirdPlace: league ? false : t.third_place, grandFinalReset: t.grand_final_reset, entrants,
           bestOf: t.scoring_type === "sets" ? bestOfPreset({ bestOf: t.best_of, finalsBestOf: t.finals_best_of }) : () => 1 },
-        results.filter((r) => r.status === "final" && r.winner_id).map((r) => ({ matchId: r.match_id, winnerId: r.winner_id!, score: { a: r.score_a ?? 0, b: r.score_b ?? 0 } })));
+        results.filter((r) => r.status === "final" && r.winner_id && (!league || /^[A-Z]/.test(r.match_id))).map((r) => ({ matchId: r.match_id, winnerId: r.winner_id!, score: { a: r.score_a ?? 0, b: r.score_b ?? 0 } })));
     } catch (e) { console.error(e); return null; }
-  }, [t, people, results]);
+  }, [t, people, results, league]);
 
   if (missing) return <p>Tournament not found.</p>;
   if (!t) return <p className="dim">Loading…</p>;
@@ -541,11 +559,14 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
   };
   const mine = people.find((p) => p.user_id === userId);
   const isHit = (m: Match) => !!q && [m.a, m.b].some((x) => x.kind === "entrant" && (names[x.id] ?? "").toLowerCase().includes(q.toLowerCase()));
+  const overall = league && t.format !== "groups" && t.status === "completed" ? table(league.cfg.ids, league.fx, league.res, league.pts, t.format === "swiss")[0]?.id ?? null : null;
   const call = async (body: object, okText?: string) => {
     const { data, error } = await supabase.functions.invoke("report-result", { body: { tournament_id: t.id, ...body } });
     if (error) notify(error.message, "err"); else if (data?.error) notify(data.error, "err");
     else { notify(data?.awaiting_host ? "Level after the tiebreak round. The host must decide this match." : okText ?? "Done."); load(); }
   };
+  const report = (id: string, p: Report) => call(p.walkover ? { action: "walkover", match_id: id, winner_id: p.walkover }
+    : { action: p.edit ? "edit" : "report", match_id: id, games: p.games, winner_id: p.winner_id, draw: p.draw }, "Result saved.");
   const startRegister = async () => {
     if (!userId) return;
     const { data: pr } = await supabase.from("profiles").select("display_name").eq("id", userId).single();
@@ -558,13 +579,13 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
     if (error) notify(error.code === "23505" ? "You are already registered." : error.message, "err"); else { notify("You are registered."); setRegName(null); load(); }
   };
   const slotName = (s: Slot) => s.kind === "entrant" ? names[s.id] ?? "?" : s.kind === "bye" ? "BYE" : "TBD";
-  const champ = bracket && t.status === "completed" ? champion(bracket) : null;
+  const champ = overall ?? (bracket && t.status === "completed" ? champion(bracket) : null);
   const sides = [["W", "Winners"], ["L", "Losers"], ["GF", "Grand final"], ["T", "Third place"]] as const;
 
   return (<>
     {t.poster_url && <img className="poster" src={t.poster_url} alt="" />}
-    <div className="print-only"><h1>{t.name}</h1><p>{game?.name} · {t.format === "single" ? "Single" : "Double"} elimination · {new Date().toLocaleDateString()} · Powered by PaceCorp · slipstream.pacecorp.in</p></div>
-    <h2>{t.name} <span className="dim" style={{ fontSize: 14 }}>· {t.status}{t.visibility !== "public" ? ` · ${t.visibility}` : ""} · {t.format === "single" ? "Single" : "Double"} elimination · {SCORING_LABEL[t.scoring_type]}</span></h2>
+    <div className="print-only"><h1>{t.name}</h1><p>{game?.name} · {FORMAT_LABEL[t.format]} · {new Date().toLocaleDateString()} · Powered by PaceCorp · slipstream.pacecorp.in</p></div>
+    <h2>{t.name} <span className="dim" style={{ fontSize: 14 }}>· {t.status}{t.visibility !== "public" ? ` · ${t.visibility}` : ""} · {FORMAT_LABEL[t.format]} · {SCORING_LABEL[t.scoring_type]}</span></h2>
     {(t.visibility !== "private" || canManage) && <div className="bar">
       <button className="ghost" onClick={copyLink}>Copy link</button><button className="ghost" onClick={showQr}>QR code</button>
       {canManage && bracket && <button className="ghost" onClick={downloadPdf}>Download PDF</button>}
@@ -591,13 +612,14 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
       onAddLate={(name) => call({ action: "add_player", name }, "Player added to round 1.")} reload={load} notify={notify} />}
     {!canManage && open && <><p className="dim">The bracket appears when the tournament goes live.</p>
       <h3>Players ({people.length})</h3><div className="scroll">{people.map((p) => <div key={p.id}>{p.display_name}</div>)}</div></>}
-    {bracket && <>
-      <div className="tabs">{(["bracket", "schedule", "standings"] as const).map((v) => <button key={v} className={view === v ? "" : "ghost"} onClick={() => setView(v)}>{v[0]!.toUpperCase() + v.slice(1)}</button>)}</div>
+    {(bracket || league) && <>
+      <div className="tabs">{((league && !bracket ? ["bracket", "standings"] : ["bracket", "schedule", "standings"]) as ("bracket" | "schedule" | "standings")[]).map((v) => <button key={v} className={view === v ? "" : "ghost"} onClick={() => setView(v)}>{league ? (v === "bracket" ? "Fixtures" : v === "standings" ? "Table" : "Schedule") : v[0]!.toUpperCase() + v.slice(1)}</button>)}</div>
       <div className="bar"><input type="text" placeholder="Find a player" value={q} onChange={(e) => setQ(e.target.value)} />
         {mine && <button className="ghost" onClick={() => setQ(mine.display_name)}>My matches</button>}{q && <button className="ghost" onClick={() => setQ("")}>Clear</button>}</div>
       {view === "bracket" && <p className="dim hint">Swipe sideways to see every round.</p>}
-      {view === "schedule" && <Schedule br={bracket} names={names} rowFor={rowFor} q={q} live={t.status === "live"} />}
-      {view === "standings" && (t.status === "completed" ? <Standings br={bracket} names={names} /> : <p className="dim">Final standings appear when the tournament is complete.</p>)}
+      {bracket && view === "schedule" && <Schedule br={bracket} names={names} rowFor={rowFor} q={q} live={t.status === "live"} />}
+      {league && ["bracket", "standings"].includes(view) && ["live", "completed"].includes(t.status) && <League t={t} lg={league} names={names} rowFor={rowFor} q={q} isHost={isHost} view={view} canScore={canManage && t.status === "live"} onReport={report} />}
+      {view === "standings" && bracket && !league && (t.status === "completed" ? <Standings br={bracket} names={names} /> : <p className="dim">Final standings appear when the tournament is complete.</p>)}
     </>}
     {bracket && view === "bracket" && sides.map(([side, label]) => {
       const ms = Object.values(bracket.matches).filter((m) => m.side === side);
@@ -608,7 +630,7 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
       return (<div key={side}><h3>{label}</h3><div className="cols">
         {rounds.map((r, ri) => <div className={`col ${linkOf(ri)} ${ri > 0 && linkOf(ri - 1) !== "nolink" ? "prev" : ""}`} key={r}><div className="rt">{roundLabel(side, r, rounds.length)}</div><div className="ms">{ms.filter((m) => m.round === r).sort((a, b) => a.position - b.position)
           .map((m, mi) => <div key={m.id} className={`slot ${mi % 2 ? "even" : "odd"}`}><MatchBox state={matchState(m, rowFor[m.id], t.status === "live")} hit={isHit(m)} fade={!!q && !isHit(m)} m={m} slotName={slotName} scoring={t.scoring_type} row={rowFor[m.id]} isHost={isHost} canScore={canManage && (t.status === "live" || t.status === "completed")}
-            onReport={(p) => call(p.walkover ? { action: "walkover", match_id: m.id, winner_id: p.walkover } : { action: p.edit ? "edit" : "report", match_id: m.id, games: p.games, winner_id: p.winner_id }, "Result saved.")}
+            onReport={(p) => report(m.id, p)}
             onDecide={(winner_id, note) => call({ action: "decide", match_id: m.id, winner_id, note }, "Decision saved.")} /></div>)}</div></div>)}
       </div></div>);
     })}
@@ -630,8 +652,39 @@ function roundLabel(side: string, r: number, n: number) {
   return `Round ${r}`;
 }
 
-type Report = { games?: GameRow[]; winner_id?: string; edit?: boolean; walkover?: string };
-function MatchBox({ m, slotName, scoring, row, isHost, canScore, state, hit, fade, onReport, onDecide }: { state: string; hit: boolean; fade: boolean; m: Match; slotName: (s: Slot) => string; scoring: Scoring; row?: R; isHost: boolean; canScore: boolean;
+type Report = { games?: GameRow[]; winner_id?: string; edit?: boolean; walkover?: string; draw?: boolean };
+type LeagueData = { cfg: LeagueCfg; res: Record<string, LRes>; fx: Fx[]; pts: { w: number; d: number; l: number }; done: boolean };
+
+function StandTable({ rows, names, hi }: { rows: Row[]; names: Record<string, string>; hi?: number }) {
+  return (<div className="scroll"><table className="tbl"><thead><tr><th>#</th><th>Player</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th></tr></thead>
+    <tbody>{rows.map((r, i) => <tr key={r.id} className={hi && i < hi ? "adv" : ""}><td>{i + 1}</td><td>{names[r.id] ?? "?"}</td><td>{r.p}</td><td>{r.w}</td><td>{r.d}</td><td>{r.l}</td><td>{r.gf - r.ga}</td><td><b>{r.pts}</b></td></tr>)}</tbody></table></div>);
+}
+
+function League({ t, lg, names, rowFor, q, canScore, isHost, view, onReport }: { t: T; lg: LeagueData; names: Record<string, string>; rowFor: Record<string, R>; q: string; canScore: boolean; isHost: boolean; view: string; onReport: (id: string, p: Report) => void }) {
+  const slotName = (x: Slot) => (x.kind === "entrant" ? names[x.id] ?? "?" : "BYE");
+  const asMatch = (f: Fx): Match => {
+    const r = lg.res[f.id];
+    return { id: f.id, side: "W", round: f.round, position: 0, a: { kind: "entrant", id: f.a }, b: f.b ? { kind: "entrant", id: f.b } : { kind: "bye" }, bestOf: t.best_of,
+      status: !f.b || r ? "complete" : "ready", auto: !f.b, winnerId: r?.winnerId ?? null, loserId: null, score: r ? { a: r.a, b: r.b } : null };
+  };
+  const hit = (f: Fx) => !!q && [f.a, f.b].some((id) => id && (names[id] ?? "").toLowerCase().includes(q.toLowerCase()));
+  if (view === "standings") {
+    if (t.format === "groups") return (<>{groupsOf(lg.cfg.ids, lg.cfg.groups ?? 4).map((ids, g) => <section key={g}><h3>Group {String.fromCharCode(65 + g)}</h3>
+      <StandTable rows={table(ids, lg.fx.filter((f) => f.group === `g${g + 1}`), lg.res, lg.pts, false)} names={names} hi={t.advance_per_group} /></section>)}</>);
+    return <StandTable rows={table(lg.cfg.ids, lg.fx, lg.res, lg.pts, t.format === "swiss")} names={names} />;
+  }
+  return (<>{[...new Set(lg.fx.map((f) => f.group))].map((gr) => {
+    const list = lg.fx.filter((f) => f.group === gr), rounds = [...new Set(list.map((f) => f.round))].sort((a, b) => a - b);
+    return (<section key={gr}>{gr && <h3>Group {String.fromCharCode(64 + Number(gr.slice(1)))}</h3>}
+      {rounds.map((r) => <div key={r}><h3>Round {r}</h3><div className="rgrid">{list.filter((f) => f.round === r).map((f) => { const m = asMatch(f); return (
+        <MatchBox key={f.id} m={m} slotName={slotName} scoring={t.scoring_type} row={rowFor[f.id]} isHost={isHost} canScore={canScore} allowDraw
+          state={matchState(m, rowFor[f.id], t.status === "live")} hit={hit(f)} fade={!!q && !hit(f)} onReport={(p) => onReport(f.id, p)} onDecide={() => {}} />); })}</div></div>)}</section>);
+  })}
+  {t.format === "swiss" && !lg.done && <p className="dim">The next round appears when every match in this round has a result.</p>}
+  {t.format === "groups" && lg.done && <p className="dim">Group stage finished. The knockout bracket is below.</p>}</>);
+}
+
+function MatchBox({ m, slotName, scoring, row, isHost, canScore, state, hit, fade, allowDraw, onReport, onDecide }: { allowDraw?: boolean; state: string; hit: boolean; fade: boolean; m: Match; slotName: (s: Slot) => string; scoring: Scoring; row?: R; isHost: boolean; canScore: boolean;
   onReport: (p: Report) => void; onDecide: (winner: string, note: string) => void }) {
   const [games, setGames] = useState<GameRow[]>([{ a: 0, b: 0 }]);
   const [tb, setTb] = useState<GameRow | null>(null);
@@ -664,15 +717,15 @@ function MatchBox({ m, slotName, scoring, row, isHost, canScore, state, hit, fad
           <button onClick={() => submit({ games })}>Save</button></div></>}
       {scoring === "points" && <>
         <div className="gr">{inp(g0, "a", (x) => setGames([x]))} – {inp(g0, "b", (x) => setGames([x]))}</div>
-        {g0.a === g0.b && (tb
+        {g0.a === g0.b && !allowDraw && (tb
           ? <div className="gr"><span className="dim">Tiebreak</span>{inp(tb, "a", setTb)} – {inp(tb, "b", setTb)}</div>
           : <div className="bar"><span className="dim">Level</span><button className="ghost" onClick={() => setTb({ a: 0, b: 0 })}>+ tiebreak round</button></div>)}
         <div className="bar"><button onClick={() => submit({ games: [g0, ...(g0.a === g0.b && tb ? [{ ...tb, tb: true }] : [])] })}>Save</button></div></>}
-      {scoring === "winloss" && <div className="bar">{ids.map((id, i) => <button key={id} onClick={() => submit({ winner_id: id })}>{slotName(i ? m.b : m.a)} wins</button>)}</div>}
+      {scoring === "winloss" && <div className="bar">{allowDraw && <button className="ghost" onClick={() => submit({ draw: true })}>Draw</button>}{ids.map((id, i) => <button key={id} onClick={() => submit({ winner_id: id })}>{slotName(i ? m.b : m.a)} wins</button>)}</div>}
     </div>}
     {canScore && m.status === "ready" && !row && !editing && <div className="row wo"><span className="dim">Walkover</span>
       <span>{ids.map((id, i) => <button key={id} className="ghost" onClick={() => onReport({ walkover: id })}>{slotName(i ? m.b : m.a)}</button>)}</span></div>}
-    {canScore && m.status === "complete" && !m.auto && row?.status === "final" && !editing && <div className="row"><button className="ghost" onClick={startEdit}>Edit result</button></div>}
+    {canScore && m.status === "complete" && !m.auto && row?.status === "final" && !editing && !allowDraw && <div className="row"><button className="ghost" onClick={startEdit}>Edit result</button></div>}
     {editing && <div className="row"><button className="ghost" onClick={() => setEditing(false)}>Cancel edit</button></div>}
   </div>);
 }
@@ -697,9 +750,9 @@ const MODES: { title: string; items: [string, string, boolean][] }[] = [
   { title: "Tournament formats", items: [
     ["Single elimination", "One loss and you are out. Optional third-place match.", true],
     ["Double elimination", "Winners and losers brackets, with an optional grand final reset.", true],
-    ["Round robin", "Everyone plays everyone.", false],
-    ["Swiss", "Fixed rounds, paired by record.", false],
-    ["Groups + knockout", "A group stage that feeds a bracket.", false]] },
+    ["Round robin", "Everyone plays everyone, with a league table. Optional home and away.", true],
+    ["Swiss", "Fixed rounds, paired by record, no rematches.", true],
+    ["Groups + knockout", "Group tables, then the top players go into a bracket.", true]] },
   { title: "Player modes", items: [
     ["1v1", "Solo players. Ready to use.", true], ["2v2", "Duo teams.", false], ["3v3", "Trios.", false], ["5v5", "Full squads.", false]] },
   { title: "Series length", items: [["Best of 1, 3, 5 or 7", "Choose one length for the event and a longer one for the finals.", true]] },
@@ -714,7 +767,7 @@ const MODES: { title: string; items: [string, string, boolean][] }[] = [
     ["Team sports and shooters", "Football, basketball, volleyball, kabaddi, Valorant, CS2 and team Rocket League.", false]] },
 ];
 
-const USE: Record<string, string> = { "Single elimination": "#/new?format=single", "Double elimination": "#/new?format=double",
+const USE: Record<string, string> = { "Single elimination": "#/new?format=single", "Round robin": "#/new?format=round_robin", "Swiss": "#/new?format=swiss", "Groups + knockout": "#/new?format=groups", "Double elimination": "#/new?format=double",
   "Rocket League": "#/new?game=rocket-league", "EA FC": "#/new?game=ea-fc", "Tekken": "#/new?game=tekken",
   "Table tennis": "#/new?game=table-tennis", "Badminton": "#/new?game=badminton", "Chess": "#/new?game=chess" };
 
