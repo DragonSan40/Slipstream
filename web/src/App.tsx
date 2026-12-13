@@ -37,6 +37,47 @@ const CATS = [
   { id: "mind", name: "Board & mind games", icon: "♟️", blurb: "Chess and more", slugs: ["chess"] },
 ];
 
+const CAT_IMG: Record<string, string> = { video: "video-games", racket: "racket-sports", mind: "board-games" };
+const GAME_IMG: Record<string, string> = { "rocket-league": "rocket-league", "ea-fc": "ea-fc", tekken: "tekken", "table-tennis": "table-tennis", badminton: "badminton", chess: "chess" };
+const MODE_IMG: Record<string, string> = { "Rocket League": "rocket-league", "EA FC": "ea-fc", Tekken: "tekken", "Table tennis": "table-tennis", Badminton: "badminton", Chess: "chess" };
+const cardUrl = (f?: string) => (f ? `url(${import.meta.env.BASE_URL}cards/${f}.jpg)` : undefined);
+
+function PCard({ img, title, sub, href, active, onClick, mini }: { img?: string; title: string; sub?: string; href?: string; active?: boolean; onClick?: () => void; mini?: boolean }) {
+  const inner = (<><div className="bg" style={{ backgroundImage: cardUrl(img) }} /><span className="ptxt"><b>{title}</b>{sub && <span>{sub}</span>}</span></>);
+  const cls = `pcard ${active ? "open" : ""} ${mini ? "mini" : ""}`;
+  return href ? <a className={cls} href={href}>{inner}</a>
+    : <div role="button" tabIndex={0} className={cls} onClick={onClick} onKeyDown={(e) => e.key === "Enter" && onClick?.()}>{inner}</div>;
+}
+
+const G = "#eba43d", LN = "#2c4170";
+const bx = (x: number, y: number, w = 34, hot = false) => <rect key={`${x},${y}`} x={x} y={y} width={w} height={16} rx={2} fill={hot ? G : "#101e3d"} stroke={hot ? G : LN} strokeWidth={1.5} />;
+const ln = (d: string, hot = false) => <path key={d} d={d} fill="none" stroke={hot ? G : LN} strokeWidth={2.5} />;
+const dot = (x: number, y: number, hot = true) => <circle key={`${x},${y}`} cx={x} cy={y} r={7} fill={hot ? G : "#101e3d"} stroke={hot ? G : LN} strokeWidth={1.5} />;
+const txt = (t: string, x: number, y: number, size = 28, fill = G) => <text key={t + x + y} x={x} y={y} fill={fill} fontSize={size} fontWeight={800} fontFamily="Oxanium, sans-serif" textAnchor="middle">{t}</text>;
+const tree = (<>{[8, 36, 64, 92].map((y) => bx(10, y))}{bx(76, 22)}{bx(76, 78)}{bx(142, 50, 48, true)}
+  {ln("M44 16H60V30H76")}{ln("M44 44H60V30")}{ln("M44 72H60V86H76")}{ln("M44 100H60V86")}{ln("M110 30H126V58H142", true)}{ln("M110 86H126V58")}</>);
+const duel = (n: number) => { const ys = Array.from({ length: n }, (_, i) => 60 + (i - (n - 1) / 2) * 22); return <>{ys.map((y) => dot(48, y))}{ys.map((y) => dot(152, y, false))}{txt("VS", 100, 68, 22)}</>; };
+const polygon = (n: number) => {
+  const pts = Array.from({ length: n }, (_, i) => [100 + 46 * Math.cos((i / n) * 2 * Math.PI - Math.PI / 2), 60 + 46 * Math.sin((i / n) * 2 * Math.PI - Math.PI / 2)] as [number, number]);
+  return <>{pts.flatMap((a, i) => pts.slice(i + 1).map((b) => ln(`M${a[0]} ${a[1]}L${b[0]} ${b[1]}`)))}{pts.map(([x, y], i) => dot(x, y, i === 0))}</>;
+};
+const ART: Record<string, JSX.Element> = {
+  "Single elimination": tree,
+  "Double elimination": <><g transform="scale(1 .62)">{tree}</g>{bx(10, 82)}{bx(70, 82)}{bx(130, 82)}{ln("M44 90H70")}{ln("M104 90H130")}{ln("M164 90H180V62", true)}</>,
+  "Round robin": polygon(6),
+  Swiss: <>{[30, 100, 170].map((x) => <g key={x}>{ln(`M${x} 20V45`)}{ln(`M${x} 70V95`)}{[20, 45, 70, 95].map((y) => dot(x, y, x === 170))}</g>)}{ln("M30 45L100 70", true)}{ln("M100 45L170 70", true)}</>,
+  "Groups + knockout": <><rect x="8" y="10" width="64" height="44" rx="4" fill="none" stroke={LN} strokeWidth="2" /><rect x="8" y="66" width="64" height="44" rx="4" fill="none" stroke={LN} strokeWidth="2" />
+    {[24, 40, 56].map((x) => dot(x, 32))}{[24, 40, 56].map((x) => dot(x, 88, false))}{ln("M72 32H100V60H128", true)}{ln("M72 88H100V60")}{bx(128, 52, 62, true)}</>,
+  "1v1": duel(1), "2v2": duel(2), "3v3": duel(3), "5v5": duel(5), More: duel(5),
+  "Best of 1, 3, 5 or 7": <>{txt("BO", 100, 52, 38)}{txt("1 · 3 · 5 · 7", 100, 96, 26, "#fff")}</>,
+  "Sets / games": <>{txt("11 – 8", 100, 36, 26, "#fff")}{txt("9 – 11", 100, 68, 26, "#8f9bb5")}{txt("11 – 7", 100, 100, 26, G)}</>,
+  "Points total": txt("3 – 2", 100, 78, 48),
+  "Win / loss only": <>{txt("W", 56, 80, 58)}{txt("L", 144, 80, 58, "#8f9bb5")}</>,
+  "Innings / runs": <>{txt("187/6", 100, 54, 38)}{txt("184/9", 100, 98, 26, "#8f9bb5")}</>,
+  Leaderboards: <>{[150, 120, 90, 60].map((w, i) => <rect key={w} x="20" y={14 + i * 26} width={w} height="16" rx="2" fill={i === 0 ? G : "#101e3d"} stroke={i === 0 ? G : LN} strokeWidth="1.5" />)}</>,
+  "Time-based": <><circle cx="100" cy="68" r="36" fill="none" stroke={G} strokeWidth="3" /><path d="M100 68V44M100 68L118 78" stroke={G} strokeWidth="3" fill="none" /><rect x="90" y="14" width="20" height="9" fill={G} /></>,
+};
+
 function useHash() {
   const [h, setH] = useState(location.hash);
   useEffect(() => { const f = () => setH(location.hash); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
@@ -257,11 +298,10 @@ function Home({ userId }: { userId?: string }) {
       {[["1 · Create", "Pick the game, format and series length."], ["2 · Register", "Add players yourself or let them sign up."], ["3 · Play live", "Report scores and winners advance automatically."]]
         .map(([a, b]) => <div className="card3" key={a}><b>{a}</b><p>{b}</p></div>)}</div></section>
     <section><h2>Pick your game</h2>
-      <div className="tiles">{cats.map((c) => <div key={c.id} role="button" tabIndex={0} className={`tile cat ${openCat === c.id ? "open" : ""}`}
-        onClick={() => setOpenCat(openCat === c.id ? null : c.id)} onKeyDown={(e) => e.key === "Enter" && setOpenCat(openCat === c.id ? null : c.id)}>
-        <span className="ic">{c.icon}</span><b>{c.name}</b><span className="dim">{c.blurb} · {c.list.length} {c.list.length === 1 ? "game" : "games"}</span></div>)}</div>
-      {open && <div className="pop" key={open.id}><div className="tiles">{open.list.map((g) =>
-        <a key={g.id} className="tile" href={`#/new?game=${g.slug}`}><span className="ic">{g.icon}</span><b>{g.name}</b><span className="dim">{SCORING_LABEL[g.scoring_type]}</span></a>)}</div></div>}
+      <div className="pgrid">{cats.map((c) => <PCard key={c.id} img={CAT_IMG[c.id]} title={c.name} sub={`${c.blurb} · ${c.list.length} ${c.list.length === 1 ? "game" : "games"}`}
+        active={openCat === c.id} onClick={() => setOpenCat(openCat === c.id ? null : c.id)} />)}</div>
+      {open && <div className="pop" key={open.id}><div className="pgrid">{open.list.map((g) =>
+        <PCard key={g.id} img={GAME_IMG[g.slug]} title={g.name} sub={SCORING_LABEL[g.scoring_type]} href={`#/new?game=${g.slug}`} />)}</div></div>}
       <p className="dim">Pick a category, then a game to start a tournament. See every format on the <a href="#/modes">Modes</a> page.</p></section>
   </>);
 }
@@ -321,7 +361,7 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
     <label>Event poster (optional, JPG/PNG/WebP, up to 2 MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setPoster(e.target.files?.[0] ?? null)} /></label>
     {poster && <img className="poster" src={URL.createObjectURL(poster)} alt="" />}
     <label>Game<select value={f.game_id} onChange={(e) => pick(+e.target.value)}>{games.map((g) => <option key={g.id} value={g.id}>{g.icon} {g.name}</option>)}</select></label>
-    {game && <p className="dim" style={{ margin: 0 }}>Scoring: {SCORING_LABEL[game.scoring_type]}</p>}
+    {game && <PCard mini img={GAME_IMG[game.slug]} title={game.name} sub={`Scoring: ${SCORING_LABEL[game.scoring_type]}`} />}
     <label>Format<select value={f.format} onChange={(e) => set("format", e.target.value)}><option value="single">Single elimination</option><option value="double">Double elimination</option><option value="round_robin">Round robin</option><option value="swiss">Swiss</option><option value="groups">Groups + knockout</option></select></label>
     {sets && <><label>Matches<span>{bo("best_of")}</span></label><label>Finals<span>{bo("finals_best_of")}</span></label></>}
     {f.format === "single" && <label><span><input type="checkbox" checked={f.third_place} onChange={(e) => set("third_place", e.target.checked)} /> Third place match</span></label>}
@@ -774,7 +814,8 @@ const USE: Record<string, string> = { "Single elimination": "#/new?format=single
 function Modes() {
   return (<><h2>Modes</h2><p className="dim">What Slipstream can run today, and what is coming next.</p>
     {MODES.map((g) => <section key={g.title}><h3>{g.title}</h3><div className="grid">
-      {g.items.map(([name, text, ready]) => <div className="card3" key={name}>
+      {g.items.map(([name, text, ready]) => <div className="card3 mcard" key={name}>
+        {MODE_IMG[name] ? <div className="mphoto" style={{ backgroundImage: cardUrl(MODE_IMG[name]) }} /> : <svg className="art" viewBox="0 0 200 120" role="img" aria-label={name}>{ART[name] ?? ART.More}</svg>}
         <div className="between"><b>{name}</b><span className={`badge ${ready ? "live" : "soon"}`}>{ready ? "Ready" : "Soon"}</span></div><p>{text}</p>{ready && <a href={USE[name] ?? "#/new"}><button className="ghost">Use this</button></a>}</div>)}</div></section>)}</>);
 }
 
