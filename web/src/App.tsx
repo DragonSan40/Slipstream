@@ -182,13 +182,22 @@ function Schedule({ br, names, rowFor, q, live }: { br: Bracket; names: Record<s
     {all.length === 0 && <p className="dim">No matches found.</p>}</>);
 }
 
-async function makeShareCard(uid: string, m: { name: string; game?: string; icon?: string | null; org?: string | null }): Promise<string | null> {
+async function makeShareCard(uid: string, m: { name: string; game?: string; icon?: string | null; org?: string | null; slug?: string }): Promise<string | null> {
   try {
     const W = 1200, H = 630, c = document.createElement("canvas"); c.width = W; c.height = H;
     const g = c.getContext("2d")!;
     await document.fonts.load("800 80px Oxanium").catch(() => {});
     const bg = g.createLinearGradient(0, 0, W, H); bg.addColorStop(0, "#0b1a3a"); bg.addColorStop(1, "#050b18");
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    if (m.slug && GAME_IMG[m.slug]) { // the game's title-card photo behind the name
+      try {
+        const ph = new Image(); ph.src = `${import.meta.env.BASE_URL}cards/${GAME_IMG[m.slug]}.jpg`; await ph.decode();
+        const r = Math.max(W / ph.width, H / ph.height);
+        g.drawImage(ph, (W - ph.width * r) / 2, (H - ph.height * r) / 2, ph.width * r, ph.height * r);
+        const ov = g.createLinearGradient(0, 0, W, 0); ov.addColorStop(0, "rgba(5,11,24,.94)"); ov.addColorStop(0.55, "rgba(5,11,24,.62)"); ov.addColorStop(1, "rgba(5,11,24,.2)");
+        g.fillStyle = ov; g.fillRect(0, 0, W, H);
+      } catch { /* keep the plain background */ }
+    }
     g.strokeStyle = "rgba(235,164,61,.14)"; g.lineWidth = 3;
     for (let x = -H; x < W; x += 56) { g.beginPath(); g.moveTo(x, H); g.lineTo(x + H * 0.6, 0); g.stroke(); }
     g.fillStyle = "#eba43d"; g.fillRect(0, 0, 14, H);
@@ -343,7 +352,7 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Math.random().toString(36).slice(2, 6);
     let poster_url: string | null = null;
     if (poster) { const up = await uploadPoster(userId, poster); if (typeof up !== "string") return notify(up.error, "err"); poster_url = up; }
-    const share_image_url = await makeShareCard(userId, { name, game: game?.name, icon: game?.icon, org: orgs.find((o) => o.id === f.org_id)?.name });
+    const share_image_url = await makeShareCard(userId, { name, slug: game?.slug, game: game?.name, icon: game?.icon, org: orgs.find((o) => o.id === f.org_id)?.name });
     const { error } = await supabase.from("tournaments").insert({
       share_image_url, visibility: f.visibility, org_id: f.org_id || null, poster_url, owner_id: userId, name, slug, game_id: f.game_id || null, format: f.format, group_count: f.group_count, advance_per_group: f.advance, knockout_format: f.ko, swiss_rounds: f.swiss_rounds ? Number(f.swiss_rounds) : null, double_round_robin: f.double_rr, scoring_type: game?.scoring_type ?? "sets",
       best_of: sets ? f.best_of : 1, finals_best_of: sets ? f.finals_best_of : 1, third_place: f.third_place, grand_final_reset: f.grand_final_reset });
@@ -389,7 +398,7 @@ function DangerZone({ t, notify }: { t: T; notify: Notify }) {
         <button onClick={del}>Yes, delete</button><button className="ghost" onClick={() => setAsk(false)}>Cancel</button></div>}</div>);
 }
 
-function Manage({ t, people, admins, isHost, hasResults, shareMeta, onAddLate, reload, notify }: { t: T; people: P[]; admins: Admin[]; isHost: boolean; hasResults: boolean; shareMeta: { game?: string; icon?: string | null; org?: string | null }; onAddLate: (name: string) => void; reload: () => Promise<void>; notify: Notify }) {
+function Manage({ t, people, admins, isHost, hasResults, shareMeta, onAddLate, reload, notify }: { t: T; people: P[]; admins: Admin[]; isHost: boolean; hasResults: boolean; shareMeta: { game?: string; icon?: string | null; org?: string | null; slug?: string }; onAddLate: (name: string) => void; reload: () => Promise<void>; notify: Notify }) {
   const [name, setName] = useState("");
   const [bulk, setBulk] = useState("");
   const [ask, setAsk] = useState<"" | "live" | "cancel">("");
@@ -519,7 +528,7 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
   const [results, setResults] = useState<R[]>([]);
   const [admins, setAdmins] = useState<Admin[]>([]);
   const [org, setOrg] = useState<{ name: string; slug: string } | null>(null);
-  const [game, setGame] = useState<{ name: string; icon: string | null } | null>(null);
+  const [game, setGame] = useState<{ name: string; icon: string | null; slug: string } | null>(null);
   const [missing, setMissing] = useState(false);
   const [askUndo, setAskUndo] = useState(false);
   const [regName, setRegName] = useState<string | null>(null);
@@ -534,7 +543,7 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
     if (!tt) { setMissing(true); return; }
     setT(tt);
     if (tt.org_id) { const { data: o } = await supabase.from("organizations").select("name,slug").eq("id", tt.org_id).maybeSingle(); setOrg(o); } else setOrg(null);
-    if (tt.game_id) { const { data: gm } = await supabase.from("games").select("name,icon").eq("id", tt.game_id).maybeSingle(); setGame(gm); }
+    if (tt.game_id) { const { data: gm } = await supabase.from("games").select("name,icon,slug").eq("id", tt.game_id).maybeSingle(); setGame(gm); }
     const [p, r, a] = await Promise.all([
       supabase.from("participants").select("id,user_id,display_name,seed,status").eq("tournament_id", tt.id).order("seed"),
       supabase.from("match_results").select("*").eq("tournament_id", tt.id).order("seq"),
@@ -648,7 +657,7 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
               <button type="submit">Confirm registration</button><button type="button" className="ghost" onClick={() => setRegName(null)}>Cancel</button></form>)
       : <p className="dim">Sign in to register.</p>)}
     {t.status === "registration" && registered && <p className="dim">You are registered.</p>}
-    {canManage && !finished && <Manage t={t} people={people} admins={admins} isHost={isHost} hasResults={results.length > 0} shareMeta={{ game: game?.name, icon: game?.icon, org: org?.name }}
+    {canManage && !finished && <Manage t={t} people={people} admins={admins} isHost={isHost} hasResults={results.length > 0} shareMeta={{ game: game?.name, icon: game?.icon, org: org?.name, slug: game?.slug }}
       onAddLate={(name) => call({ action: "add_player", name }, "Player added to round 1.")} reload={load} notify={notify} />}
     {!canManage && open && <><p className="dim">The bracket appears when the tournament goes live.</p>
       <h3>Players ({people.length})</h3><div className="scroll">{people.map((p) => <div key={p.id}>{p.display_name}</div>)}</div></>}
