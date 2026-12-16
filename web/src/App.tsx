@@ -12,7 +12,8 @@ type T = { id: string; owner_id: string; name: string; slug: string; status: str
   group_count: number; advance_per_group: number; swiss_rounds: number | null; double_round_robin: boolean; knockout_format: "single" | "double"; points_win: number; points_draw: number;
   best_of: number; finals_best_of: number; third_place: boolean; grand_final_reset: boolean; scoring_type: Scoring;
   visibility: string; poster_url: string | null; org_id: string | null;
-  finished_at: string | null; retain_until: string | null; share_image_url: string | null };
+  finished_at: string | null; retain_until: string | null; share_image_url: string | null;
+  starts_at: string | null; ends_at: string | null; expires_at: string | null };
 type P = { id: string; user_id: string | null; display_name: string; seed: number | null; status: string };
 type R = { seq: number; match_id: string; winner_id: string | null; score_a: number | null; score_b: number | null;
   games: GameRow[] | null; status: "final" | "awaiting_host"; note: string | null };
@@ -41,6 +42,10 @@ const CAT_IMG: Record<string, string> = { video: "video-games", racket: "racket-
 const GAME_IMG: Record<string, string> = { "rocket-league": "rocket-league", "ea-fc": "ea-fc", tekken: "tekken", "table-tennis": "table-tennis", badminton: "badminton", chess: "chess" };
 const MODE_IMG: Record<string, string> = { "Rocket League": "rocket-league", "EA FC": "ea-fc", Tekken: "tekken", "Table tennis": "table-tennis", Badminton: "badminton", Chess: "chess" };
 const cardUrl = (f?: string) => (f ? `url(${import.meta.env.BASE_URL}cards/${f}.jpg)` : undefined);
+
+const fmtDT = (d: string) => new Date(d).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const fmtRange = (a: string | null, b: string | null) => (a && b ? `${fmtDT(a)} to ${fmtDT(b)}` : a ? `Starts ${fmtDT(a)}` : b ? `Ends ${fmtDT(b)}` : "");
+const toLocal = (iso: string | null) => { if (!iso) return ""; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 
 function PCard({ img, title, sub, href, active, onClick, mini }: { img?: string; title: string; sub?: string; href?: string; active?: boolean; onClick?: () => void; mini?: boolean }) {
   const inner = (<><div className="bg" style={{ backgroundImage: cardUrl(img) }} /><span className="ptxt"><b>{title}</b>{sub && <span>{sub}</span>}</span></>);
@@ -323,7 +328,7 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
   const [orgs, setOrgs] = useState<{ id: string; name: string }[]>([]);
   const [poster, setPoster] = useState<File | null>(null);
   const [newOrg, setNewOrg] = useState("");
-  const [f, setF] = useState({ visibility: "public", org_id: "", name: "", game_id: 0, format: "single", group_count: 4, advance: 2, ko: "single", swiss_rounds: "", double_rr: false, best_of: 3, finals_best_of: 5, third_place: false, grand_final_reset: true });
+  const [f, setF] = useState({ starts: "", ends: "", visibility: "public", org_id: "", name: "", game_id: 0, format: "single", group_count: 4, advance: 2, ko: "single", swiss_rounds: "", double_rr: false, best_of: 3, finals_best_of: 5, third_place: false, grand_final_reset: true });
   const game = games.find((g) => g.id === f.game_id);
   const sets = (game?.scoring_type ?? "sets") === "sets";
   const pick = (id: number, list = games) => {
@@ -349,11 +354,13 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
   const submit = async () => {
     const name = f.name.trim();
     if (!name) return notify("Give the tournament a name.", "err");
+    if (f.starts && f.ends && new Date(f.ends) <= new Date(f.starts)) return notify("The end time must be after the start time.", "err");
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Math.random().toString(36).slice(2, 6);
     let poster_url: string | null = null;
     if (poster) { const up = await uploadPoster(userId, poster); if (typeof up !== "string") return notify(up.error, "err"); poster_url = up; }
     const share_image_url = await makeShareCard(userId, { name, slug: game?.slug, game: game?.name, icon: game?.icon, org: orgs.find((o) => o.id === f.org_id)?.name });
     const { error } = await supabase.from("tournaments").insert({
+      starts_at: f.starts ? new Date(f.starts).toISOString() : null, ends_at: f.ends ? new Date(f.ends).toISOString() : null,
       share_image_url, visibility: f.visibility, org_id: f.org_id || null, poster_url, owner_id: userId, name, slug, game_id: f.game_id || null, format: f.format, group_count: f.group_count, advance_per_group: f.advance, knockout_format: f.ko, swiss_rounds: f.swiss_rounds ? Number(f.swiss_rounds) : null, double_round_robin: f.double_rr, scoring_type: game?.scoring_type ?? "sets",
       best_of: sets ? f.best_of : 1, finals_best_of: sets ? f.finals_best_of : 1, third_place: f.third_place, grand_final_reset: f.grand_final_reset });
     if (error) return notify(error.message, "err");
@@ -367,6 +374,9 @@ function NewTournament({ userId, notify }: { userId?: string; notify: Notify }) 
     <div className="bar"><input type="text" placeholder="New organisation (club, college, company)" value={newOrg} onChange={(e) => setNewOrg(e.target.value)} /><button type="button" className="ghost" onClick={createOrg}>Create organisation</button></div>
     <label>Visibility<select value={f.visibility} onChange={(e) => set("visibility", e.target.value)}>
       <option value="public">Public: listed for everyone</option><option value="unlisted">Unlisted: only people with the link</option><option value="private">Private: only you and your admins</option></select></label>
+    <label>Starts<input type="datetime-local" value={f.starts} onChange={(e) => set("starts", e.target.value)} /></label>
+    <label>Ends<input type="datetime-local" value={f.ends} onChange={(e) => set("ends", e.target.value)} /></label>
+    <p className="dim" style={{ margin: 0 }}>Tournaments are deleted automatically 24 hours after they end, or after 24 hours with no activity once the end time has passed. You get an email 24 and 12 hours before, with a PDF copy of the results.</p>
     <label>Event poster (optional, JPG/PNG/WebP, up to 2 MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setPoster(e.target.files?.[0] ?? null)} /></label>
     {poster && <img className="poster" src={URL.createObjectURL(poster)} alt="" />}
     <label>Game<select value={f.game_id} onChange={(e) => pick(+e.target.value)}>{games.map((g) => <option key={g.id} value={g.id}>{g.icon} {g.name}</option>)}</select></label>
@@ -404,6 +414,8 @@ function Manage({ t, people, admins, isHost, hasResults, shareMeta, onAddLate, r
   const [ask, setAsk] = useState<"" | "live" | "cancel">("");
   const [email, setEmail] = useState("");
   const [late, setLate] = useState("");
+  const [tS, setTS] = useState(toLocal(t.starts_at));
+  const [tE, setTE] = useState(toLocal(t.ends_at));
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const [rnId, setRnId] = useState("");
@@ -513,7 +525,12 @@ function Manage({ t, people, admins, isHost, hasResults, shareMeta, onAddLate, r
         const up = await uploadPoster(t.owner_id, file); if (typeof up !== "string") return notify(up.error, "err");
         if (!fail((await supabase.from("tournaments").update({ poster_url: up }).eq("id", t.id)).error)) { notify("Poster updated."); await reload(); } }} /></label>
       {t.poster_url && <button className="ghost" onClick={removePoster}>Remove poster</button>}
-      <button className="ghost" onClick={regenCard}>Refresh share card</button></div></>}
+      <button className="ghost" onClick={regenCard}>Refresh share card</button></div>
+      <div className="bar"><label className="dim">Starts <input type="datetime-local" value={tS} onChange={(e) => setTS(e.target.value)} /></label>
+        <label className="dim">Ends <input type="datetime-local" value={tE} onChange={(e) => setTE(e.target.value)} /></label>
+        <button className="ghost" onClick={async () => {
+          if (tS && tE && new Date(tE) <= new Date(tS)) return notify("The end time must be after the start time.", "err");
+          if (!fail((await supabase.from("tournaments").update({ starts_at: tS ? new Date(tS).toISOString() : null, ends_at: tE ? new Date(tE).toISOString() : null }).eq("id", t.id)).error)) { notify("Time range saved."); await reload(); } }}>Save time range</button></div></>}
     {isHost && <><h3>Admins</h3>
       <p className="dim">Admins can score matches, manage players and seeds, and start the bracket. Only you can decide ties, edit settings or cancel.</p>
       {admins.map((a) => <div className="pl" key={a.user_id}><span className="grow">{a.name}</span><button className="ghost" onClick={() => removeAdmin(a.user_id)}>✕</button></div>)}
@@ -599,8 +616,8 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
   const finished = t.status === "completed" || t.status === "cancelled";
   const link = SHARE_BASE ? `${SHARE_BASE}/t/${t.slug}` : `${location.origin}${location.pathname}#/t/${t.slug}`;
   const downloadPdf = () => { setView("bracket"); setTimeout(() => window.print(), 250); };
-  const keptUntil = t.retain_until && new Date(t.retain_until).getTime() > Date.now() ? new Date(t.retain_until) : null;
-  const msLeft = t.finished_at && !keptUntil ? new Date(t.finished_at).getTime() + 24 * 3600e3 - Date.now() : null;
+  const delAt = t.expires_at ? Math.max(new Date(t.expires_at).getTime(), t.retain_until ? new Date(t.retain_until).getTime() : 0) : null;
+  const msLeft = delAt !== null ? delAt - Date.now() : null;
   const copyLink = async () => { try { await navigator.clipboard.writeText(link); notify("Link copied."); } catch { notify(link); } };
   const showQr = async () => {
     const QR = (await import("qrcode")).default;
@@ -642,12 +659,12 @@ function Tournament({ slug, userId, notify }: { slug: string; userId?: string; n
     {qr && <div className="qr"><img src={qr.img} alt="QR code for this tournament" /><div><p className="dim">{qr.url}</p>
       <div className="bar"><button onClick={() => setFull(true)}>Full screen</button><a href={qr.img} download={`${t.slug}-qr.png`}><button className="ghost">Download</button></a><button className="ghost" onClick={() => setQr(null)}>Close</button></div></div></div>}
     {full && qr && <div className="qrfull" onClick={() => setFull(false)}><img src={qr.img} alt="" /><h2>{t.name}</h2><p>{qr.url}</p><span className="dim">Tap anywhere to close</span></div>}
+    {(t.starts_at || t.ends_at) && <p className="dim">🗓 {fmtRange(t.starts_at, t.ends_at)}</p>}
     {org && <p className="dim">Hosted by <a href={`#/org/${org.slug}`}>{org.name}</a></p>}
     {t.status === "cancelled" && <p className="note err">This tournament was cancelled.</p>}
-    {canManage && msLeft !== null && <p className="note err">{msLeft > 0
-      ? `This tournament is deleted automatically in ${Math.floor(msLeft / 3600e3)}h ${Math.floor((msLeft % 3600e3) / 60e3)}m (24 hours after it ended). Download the PDF now. To keep it longer, contact PaceCorp (paid).`
-      : "This tournament is scheduled for automatic deletion. Download the PDF now, or contact PaceCorp to keep it (paid)."}</p>}
-    {canManage && keptUntil && <p className="dim">Kept until {keptUntil.toLocaleString()}.</p>}
+    {canManage && msLeft !== null && (msLeft <= 24 * 3600e3
+      ? <p className="note err">{msLeft > 0 ? `This tournament is deleted automatically in ${Math.floor(msLeft / 3600e3)}h ${Math.floor((msLeft % 3600e3) / 60e3)}m.` : "This tournament is scheduled for automatic deletion."} Download the PDF now. We also email you a PDF copy. To keep it longer, contact PaceCorp (paid).</p>
+      : <p className="dim">Deleted automatically on {new Date(delAt!).toLocaleString()} (24 hours after it ends, or after 24 hours with no activity). You get emails 24 and 12 hours before.</p>)}
     {champ && <div className="champ"><span>🏆 Champion</span><b>{names[champ]}</b></div>}
     {t.status === "registration" && !registered && (userId
       ? (regName === null
