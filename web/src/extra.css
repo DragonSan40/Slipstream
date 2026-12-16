@@ -171,3 +171,7 @@ button:active,.tile:active{transform:scale(.98)}button:hover:not(.ghost){transfo
 .mcard .art{display:block;width:100%;height:auto;margin-bottom:10px;background:linear-gradient(160deg,var(--card2),#08122a);border:1px solid var(--line)}
 .mphoto{aspect-ratio:16/9;background-size:cover;background-position:center;margin-bottom:10px;border:1px solid var(--line)}
 @media(max-width:600px){.pgrid{grid-template-columns:1fr 1fr;gap:10px}.pcard b{font-size:16px}.pcard .ptxt{padding:10px}.pcard .ptxt span{font-size:11px}}
+
+/* ===== v8: time range inputs ===== */
+input[type=datetime-local]{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit;width:100%;color-scheme:dark}
+.bar input[type=datetime-local]{width:auto}
