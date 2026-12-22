@@ -175,3 +175,8 @@ button:active,.tile:active{transform:scale(.98)}button:hover:not(.ghost){transfo
 /* ===== v8: time range inputs ===== */
 input[type=datetime-local]{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit;width:100%;color-scheme:dark}
 .bar input[type=datetime-local]{width:auto}
+
+/* ===== v9: boards, team rosters, game icons ===== */
+.pcard .bg .bigicon{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:72px;background:linear-gradient(160deg,#10234a,#08122a);text-shadow:0 0 30px #eba43d66}
+.entry-grid{display:grid;grid-template-columns:1fr 90px 90px;gap:6px;align-items:center}.entry-grid input{width:100%}
+.tbl .del{cursor:pointer;color:#ff8a8a}
