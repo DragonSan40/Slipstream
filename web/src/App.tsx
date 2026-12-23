@@ -42,9 +42,9 @@ const CATS = [
   { id: "field", name: "Cricket & time trials", icon: "🏏", blurb: "Runs and fastest times", slugs: ["cricket", "time-trial"] },
 ];
 
-const CAT_IMG: Record<string, string> = { video: "video-games", racket: "racket-sports", mind: "board-games" };
-const GAME_IMG: Record<string, string> = { "rocket-league": "rocket-league", "ea-fc": "ea-fc", tekken: "tekken", "table-tennis": "table-tennis", badminton: "badminton", chess: "chess" };
-const MODE_IMG: Record<string, string> = { "Rocket League": "rocket-league", "EA FC": "ea-fc", Tekken: "tekken", "Table tennis": "table-tennis", Badminton: "badminton", Chess: "chess" };
+const CAT_IMG: Record<string, string> = { video: "video-games", racket: "racket-sports", mind: "board-games", arena: "battle-royale", field: "cricket-time" };
+const GAME_IMG: Record<string, string> = { "rocket-league": "rocket-league", "ea-fc": "ea-fc", tekken: "tekken", "table-tennis": "table-tennis", badminton: "badminton", chess: "chess", warzone: "warzone", "apex-legends": "apex-legends", pubg: "pubg", fortnite: "fortnite", valorant: "valorant", cs2: "cs2", "dota-2": "dota-2", "mortal-kombat": "mortal-kombat", cricket: "cricket", "time-trial": "time-trial" };
+const MODE_IMG: Record<string, string> = { "Rocket League": "rocket-league", "EA FC": "ea-fc", Tekken: "tekken", "Table tennis": "table-tennis", Badminton: "badminton", Chess: "chess", "Call of Duty: Warzone": "warzone", "Apex Legends": "apex-legends", PUBG: "pubg", Fortnite: "fortnite", Valorant: "valorant", CS2: "cs2", "DOTA 2": "dota-2", "Mortal Kombat": "mortal-kombat", Cricket: "cricket", "Time Trial": "time-trial" };
 const cardUrl = (f?: string) => (f ? `url(${import.meta.env.BASE_URL}cards/${f}.jpg)` : undefined);
 
 const fmtDT = (d: string) => new Date(d).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
